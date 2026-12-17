@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, useSyncExternalStore, type RefObject } from 'react';
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { PRESETS, START_EFFECTS, START_PRESET, START_THETA, TOUCH, defaultN } from './presets';
 import { getReadout, subscribe } from './store';
 import { GlidePill, HoldButton, IconSwap, Slider } from './ui';
@@ -29,14 +29,6 @@ const SPEEDS = [0.25, 0.5, 1, 2, 4, 8];
 
 // where the code lives, linked from the panel header
 const SOURCE = 'https://github.com/joshuacortes195/gravity-sandbox';
-
-// waits one commit so the tab row's ref is set before the glide pill measures it
-function DeferredPill({ hostRef, activeKey }: { hostRef: RefObject<HTMLElement | null>; activeKey: number }) {
-  // false on the first commit, true once the row is in the page
-  const [ready, setReady] = useState(false);
-  useEffect(() => setReady(true), []);
-  return ready ? <GlidePill hostRef={hostRef} activeKey={activeKey} /> : null;
-}
 
 // the live numbers, the only part that re-renders twice a second
 function Readouts() {
@@ -145,7 +137,7 @@ export function Panel({ actions }: { actions: Actions }) {
                 {s.name}
               </button>
             ))}
-            <DeferredPill hostRef={sceneRow} activeKey={preset} />
+            <GlidePill hostRef={sceneRow} activeKey={preset} className="scene-pill" />
           </div>
 
           {/* pause and restart, play/pause is the main action so it gets the most room */}

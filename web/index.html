@@ -46,6 +46,10 @@
       .panel .scene-tabs { display: flex; flex-wrap: wrap; gap: 4px; }
       .panel .scene-tabs button { flex: 1 1 auto; background: transparent; }
       .panel .scene-tabs button[aria-selected='true'] { color: #000; }
+      /* the picked pill gets the same corners as the tab buttons instead of the kit's full capsule */
+      .panel .scene-tabs .scene-pill { border-radius: 4px; }
+      /* restart label gets a dark halo while the hold fill is up, so it reads over the orange */
+      .panel .hold-btn[data-hold='on'] { text-shadow: 0 0 3px #000, 0 0 1px #000; }
       /* styling for the effect switches, a checkbox and its name on one line */
       .panel .effects { display: flex; flex-wrap: wrap; gap: 2px 10px; }
       .panel .effects label { flex-direction: row; align-items: center; gap: 4px; cursor: pointer; min-height: 44px; }

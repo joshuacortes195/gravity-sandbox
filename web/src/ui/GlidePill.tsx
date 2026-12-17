@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, type RefObject } from "react";
+import { useLayoutEffect, useRef, useState, type RefObject } from "react";
 import { animate, prefersReducedMotion } from "./interactions";
 import { glideFrames, type Box } from "./math";
 
@@ -19,12 +19,18 @@ export function GlidePill({ hostRef, activeKey, selector = '[aria-selected="true
   const pill = useRef<HTMLSpanElement>(null);
   // where it was last, so the next move knows which way it's going
   const last = useRef<Box | null>(null);
+  // bumps once if the row wasn't ready on the first try
+  const [retry, setRetry] = useState(0);
 
   // measures the active tab and slides the pill there
   useLayoutEffect(() => {
     const host = hostRef.current;
     const el = pill.current;
-    if (!host || !el) return;
+    // the pill sits inside its own row, so on the first commit the row's ref can land after this runs. try again next frame
+    if (!host || !el) {
+      const f = requestAnimationFrame(() => setRetry((n) => n + 1));
+      return () => cancelAnimationFrame(f);
+    }
     // the pill measures from the host, so the host has to be the positioned parent
     if (getComputedStyle(host).position === "static") host.style.position = "relative";
     host.classList.add("glide-host");
@@ -59,7 +65,7 @@ export function GlidePill({ hostRef, activeKey, selector = '[aria-selected="true
     // the tabs themselves too, a font loading changes their width without resizing the row
     host.querySelectorAll(":scope > :not(.glide-pill)").forEach((tab) => ro?.observe(tab));
     return () => ro?.disconnect();
-  }, [hostRef, activeKey, selector]);
+  }, [hostRef, activeKey, selector, retry]);
 
   // sits behind the tabs, see .glide-pill in motion.css
   return <span ref={pill} aria-hidden="true" className={`glide-pill ${className}`} style={{ opacity: 0, background: "var(--ui-pill)" }} />;
