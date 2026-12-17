@@ -5,10 +5,18 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Gravity Sandbox</title>
     <style>
+      /* the interaction kit's five colors, all taken from colors this page already uses */
+      :root {
+        --ui-accent: #5b7fb8;
+        --ui-ink: #cde;
+        --ui-danger: #ff7333;
+        --ui-pill: #cde;
+        --ui-muted: #8a9bb0;
+      }
       /* full screen black page for the sim */
       html, body { margin: 0; height: 100%; background: #000; overflow: hidden; }
       canvas { display: block; }
-      /* styling for the control panel in the top left corner */
+      /* styling for the control panel in the top left corner, it wipes in from the top on load */
       .panel {
         position: fixed; top: 8px; left: 8px; width: 220px; max-width: calc(100vw - 32px);
         padding: 10px; border-radius: 8px; background: rgba(10, 14, 22, 0.8);
@@ -20,28 +28,35 @@
       /* styling for the title row: name on the left, code link and hide button on the right */
       .panel header { display: flex; align-items: center; gap: 8px; }
       .panel h1 { flex: 1; margin: 0; font-size: 13px; font-weight: 600; color: #cde; }
-      .panel a { color: #8ab4f8; }
+      /* styling for the code link, tall enough for a finger */
+      .panel a { color: #8ab4f8; display: inline-flex; align-items: center; min-height: 44px; }
       .panel header button { cursor: pointer; }
-      /* styling for labels with a control under them */
-      .panel label { display: flex; flex-direction: column; gap: 2px; }
-      .panel select, .panel button { font: inherit; color: #cde; background: #1a2230; border: 1px solid #2c3a4f; border-radius: 4px; padding: 3px 6px; }
-      /* sliders tinted to match the panel instead of the browser's default blue */
-      .panel input[type='range'] { accent-color: #5b7fb8; margin: 2px 0 0; }
+      /* styling for labels and the name above each slider */
+      .panel label, .panel .field { display: flex; flex-direction: column; gap: 2px; }
+      /* styling for buttons, 44px tall so a finger can hit them */
+      .panel button { font: inherit; color: #cde; background: #1a2230; border: 1px solid #2c3a4f; border-radius: 4px; padding: 3px 6px; min-height: 44px; cursor: pointer; }
+      /* visible focus ring for keyboard users */
+      .panel :focus-visible { outline: 2px solid #8ab4f8; outline-offset: 2px; }
+      /* pause and restart row, play/pause is the main action so it gets the most room */
       .panel .buttons { display: flex; gap: 6px; }
-      .panel .buttons button { flex: 1; cursor: pointer; }
+      .panel .buttons > * { flex: 1; }
+      .panel .buttons > :first-child { flex: 2; }
+      .panel .buttons button, .panel .hold-btn { width: 100%; }
+      /* scene tabs, a wrapping row with the glide pill sitting behind the picked scene */
+      .panel .scene-tabs { display: flex; flex-wrap: wrap; gap: 4px; }
+      .panel .scene-tabs button { flex: 1 1 auto; background: transparent; }
+      .panel .scene-tabs button[aria-selected='true'] { color: #000; }
       /* styling for the effect switches, a checkbox and its name on one line */
       .panel .effects { display: flex; flex-wrap: wrap; gap: 2px 10px; }
-      .panel .effects label { flex-direction: row; align-items: center; gap: 4px; cursor: pointer; }
+      .panel .effects label { flex-direction: row; align-items: center; gap: 4px; cursor: pointer; min-height: 44px; }
       .panel .effects input { accent-color: #5b7fb8; margin: 0; }
       /* styling for the live numbers, name on the left and value on the right */
       .readouts { display: grid; grid-template-columns: auto 1fr; gap: 0 8px; margin: 0; }
       .readouts dd { margin: 0; text-align: right; color: #cde; }
       .hint { margin: 0; color: #8a9bb0; }
-      /* bigger checkboxes and sliders on touch screens, so a finger can hit them */
+      /* bigger checkboxes on touch screens, so a finger can hit them */
       @media (pointer: coarse) {
         .panel .effects input { width: 20px; height: 20px; }
-        .panel input[type='range'] { height: 28px; }
-        .panel .effects label { padding: 4px 0; }
       }
       /* styling for the loading message in the middle of the screen */
       #status {

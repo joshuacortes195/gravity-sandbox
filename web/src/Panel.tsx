@@ -1,6 +1,7 @@
-import { useEffect, useState, useSyncExternalStore } from 'react';
+import { useEffect, useRef, useState, useSyncExternalStore, type RefObject } from 'react';
 import { PRESETS, START_EFFECTS, START_PRESET, START_THETA, TOUCH, defaultN } from './presets';
 import { getReadout, subscribe } from './store';
+import { GlidePill, HoldButton, IconSwap, Slider } from './ui';
 
 // what the panel can ask the sim to do, handed in by main.ts
 export interface Actions {
@@ -28,6 +29,14 @@ const SPEEDS = [0.25, 0.5, 1, 2, 4, 8];
 
 // where the code lives, linked from the panel header
 const SOURCE = 'https://github.com/joshuacortes195/gravity-sandbox';
+
+// waits one commit so the tab row's ref is set before the glide pill measures it
+function DeferredPill({ hostRef, activeKey }: { hostRef: RefObject<HTMLElement | null>; activeKey: number }) {
+  // false on the first commit, true once the row is in the page
+  const [ready, setReady] = useState(false);
+  useEffect(() => setReady(true), []);
+  return ready ? <GlidePill hostRef={hostRef} activeKey={activeKey} /> : null;
+}
 
 // the live numbers, the only part that re-renders twice a second
 function Readouts() {
@@ -65,6 +74,8 @@ export function Panel({ actions }: { actions: Actions }) {
   const [theta, setTheta] = useState(START_THETA);
   const [effects, setEffects] = useState(START_EFFECTS);
   const p = PRESETS[preset];
+  // the scene tabs row, the glide pill measures the picked tab inside it
+  const sceneRow = useRef<HTMLDivElement>(null);
 
   // flips one look on or off in both the panel and the renderer
   function toggleEffect(key: Effect) {
@@ -110,79 +121,89 @@ export function Panel({ actions }: { actions: Actions }) {
   }
 
   return (
-    <div className="panel">
+    // the panel wipes in from the top when the page loads
+    <div className="panel reveal-mask">
       {/* title, a link to the code and the button that folds the panel away */}
       <header>
         <h1>Gravity Sandbox</h1>
         <a href={SOURCE} target="_blank" rel="noreferrer">
           code
         </a>
+        {/* folds the panel, the label blurs over when it flips */}
         <button onClick={() => setOpen(!open)} aria-expanded={open}>
-          {open ? 'hide' : 'show'}
+          <IconSwap swapKey={open ? 'hide' : 'show'}>{open ? 'hide' : 'show'}</IconSwap>
         </button>
       </header>
 
       {/* everything under the header, left out while the panel is folded */}
       {open ? (
         <>
-          {/* scene picker */}
-          <label>
-            scene
-            <select value={preset} onChange={(e) => pickPreset(Number(e.target.value))}>
-              {PRESETS.map((s, i) => (
-                <option key={s.name} value={i}>
-                  {s.name}
-                </option>
-              ))}
-            </select>
-          </label>
+          {/* scene picker, a row of tabs with a pill that slides to the picked scene */}
+          <div ref={sceneRow} className="scene-tabs" role="tablist" aria-label="scene">
+            {PRESETS.map((s, i) => (
+              <button key={s.name} type="button" role="tab" aria-selected={preset === i} onClick={() => pickPreset(i)}>
+                {s.name}
+              </button>
+            ))}
+            <DeferredPill hostRef={sceneRow} activeKey={preset} />
+          </div>
 
-          {/* pause and restart */}
+          {/* pause and restart, play/pause is the main action so it gets the most room */}
           <div className="buttons">
-            <button onClick={togglePause}>{paused ? 'play' : 'pause'}</button>
-            <button onClick={() => actions.load(preset, n)}>restart</button>
+            {/* play and pause, the magnetic lean is for mouse only */}
+            <button data-magnetic onClick={togglePause}>
+              <IconSwap swapKey={paused ? 'play' : 'pause'}>{paused ? 'play' : 'pause'}</IconSwap>
+            </button>
+            {/* restart throws the scene away, so it takes a hold instead of a tap */}
+            <HoldButton label="Hold to restart the scene" onConfirm={() => actions.load(preset, n)}>
+              restart
+            </HoldButton>
           </div>
 
           {/* how many physics steps run per second, the timestep itself never changes */}
-          <label>
-            speed {SPEEDS[speedIndex]}x
-            <input
-              type="range"
-              min={0}
-              max={SPEEDS.length - 1}
+          <div className="field">
+            <span>speed {SPEEDS[speedIndex]}x</span>
+            <Slider
+              label="simulation speed"
+              valueText={`${SPEEDS[speedIndex]}x`}
               value={speedIndex}
-              onChange={(e) => {
-                const i = Number(e.target.value);
+              max={SPEEDS.length - 1}
+              step={1}
+              onChange={(i) => {
                 setSpeedIndex(i);
                 actions.setSpeed(SPEEDS[i]);
               }}
             />
-          </label>
+          </div>
 
           {/* tree accuracy, smaller is more exact and slower, bigger is faster and rougher */}
           {/* stops at 0.2 because 0 is brute force, and one step of that at 10,000 stars froze the page for seconds */}
-          <label>
-            theta {theta.toFixed(2)}
-            <input
-              type="range"
+          <div className="field">
+            <span>theta {theta.toFixed(2)}</span>
+            <Slider
+              label="tree accuracy theta"
+              valueText={theta.toFixed(2)}
+              value={theta}
               min={0.2}
               max={1.2}
               step={0.05}
-              value={theta}
-              onChange={(e) => {
-                const t = Number(e.target.value);
+              onChange={(v) => {
+                // rounds away the float noise the slider's steps leave behind
+                const t = Math.round(v * 100) / 100;
                 setTheta(t);
                 actions.setTheta(t);
               }}
             />
-          </label>
+          </div>
 
           {/* body count, only for scenes that are made of many stars */}
           {p.n !== null ? (
-            <label>
-              {preset === 2 ? 'stars per galaxy' : 'stars'} {n}
-              <input type="range" min={100} max={p.nMax} step={100} value={n} onChange={(e) => pickN(Number(e.target.value))} />
-            </label>
+            <div className="field">
+              <span>
+                {preset === 2 ? 'stars per galaxy' : 'stars'} {n}
+              </span>
+              <Slider label={preset === 2 ? 'stars per galaxy' : 'stars'} valueText={String(n)} value={n} min={100} max={p.nMax} step={100} onChange={(v) => pickN(v)} />
+            </div>
           ) : null}
 
           {/* switches for the looks, none of them touch the physics */}

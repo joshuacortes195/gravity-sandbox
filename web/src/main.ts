@@ -13,6 +13,9 @@ import { Panel, type Actions } from './Panel';
 import { PRESETS, START_EFFECTS, START_PRESET, START_THETA, TOUCH, defaultN } from './presets';
 import { setReadout } from './store';
 import blackholeFrag from './blackhole.frag?raw';
+// the interaction kit, press feel and sliders for the panel
+import { installInteractions } from './ui';
+import './ui/motion.css';
 
 // physics steps per real second at 1x speed, and the most time one frame may spend on physics
 // past that budget the sim slows down instead of the frame rate falling apart
@@ -418,6 +421,8 @@ const actions: Actions = {
   },
 };
 load(START_PRESET, defaultN(START_PRESET));
+// turns on the press pulse and the other kit touches before the panel shows up
+installInteractions();
 createRoot(document.getElementById('panel')!).render(createElement(Panel, { actions }));
 
 // keeps the picture the right shape and sharpness when the window changes size or moves to another screen
