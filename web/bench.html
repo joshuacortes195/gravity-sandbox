@@ -8,10 +8,18 @@
       /* plain dark page with the results table */
       body { margin: 16px; background: #000; color: #cde; font: 13px/1.5 ui-monospace, Menlo, monospace; }
       pre { white-space: pre-wrap; }
+      /* styling for the run button, same look as the control panel buttons */
+      button { font: inherit; color: #cde; background: #1a2230; border: 1px solid #2c3a4f; border-radius: 4px; padding: 3px 6px; min-width: 44px; min-height: 44px; cursor: pointer; margin-bottom: 12px; }
+      /* visible focus ring for keyboard users */
+      button:focus-visible { outline: 2px solid #8ab4f8; outline-offset: 2px; }
+      /* dimmed while a run is going, so it reads as taken */
+      button:disabled { opacity: 0.5; cursor: default; }
     </style>
   </head>
   <body>
-    <pre id="out">running...</pre>
+    <!-- starts the benchmark on click, it stays off until the run is done -->
+    <button id="run" type="button">Run benchmark</button>
+    <pre id="out">press run benchmark to start. the run keeps this tab busy until it finishes.</pre>
     <script type="module" src="/src/bench.ts"></script>
   </body>
 </html>

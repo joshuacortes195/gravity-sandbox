@@ -130,86 +130,90 @@ export function Panel({ actions }: { actions: Actions }) {
       {/* everything under the header, left out while the panel is folded */}
       {open ? (
         <>
-          {/* scene picker, a row of tabs with a pill that slides to the picked scene */}
-          <div ref={sceneRow} className="scene-tabs" role="tablist" aria-label="scene">
-            {PRESETS.map((s, i) => (
-              <button key={s.name} type="button" role="tab" aria-selected={preset === i} onClick={() => pickPreset(i)}>
-                {s.name}
-              </button>
-            ))}
-            <GlidePill hostRef={sceneRow} activeKey={preset} className="scene-pill" />
-          </div>
-
-          {/* pause and restart, play/pause is the main action so it gets the most room */}
-          <div className="buttons">
-            {/* play and pause, the magnetic lean is for mouse only */}
-            <button data-magnetic onClick={togglePause}>
-              <IconSwap swapKey={paused ? 'play' : 'pause'}>{paused ? 'play' : 'pause'}</IconSwap>
-            </button>
-            {/* restart throws the scene away, so it takes a hold instead of a tap */}
-            <HoldButton label="Hold to restart the scene" onConfirm={() => actions.load(preset, n)}>
-              restart
-            </HoldButton>
-          </div>
-
-          {/* how many physics steps run per second, the timestep itself never changes */}
-          <div className="field">
-            <span>speed {SPEEDS[speedIndex]}x</span>
-            <Slider
-              label="simulation speed"
-              valueText={`${SPEEDS[speedIndex]}x`}
-              value={speedIndex}
-              max={SPEEDS.length - 1}
-              step={1}
-              onChange={(i) => {
-                setSpeedIndex(i);
-                actions.setSpeed(SPEEDS[i]);
-              }}
-            />
-          </div>
-
-          {/* tree accuracy, smaller is more exact and slower, bigger is faster and rougher */}
-          {/* stops at 0.2 because 0 is brute force, and one step of that at 10,000 stars froze the page for seconds */}
-          <div className="field">
-            <span>theta {theta.toFixed(2)}</span>
-            <Slider
-              label="tree accuracy theta"
-              valueText={theta.toFixed(2)}
-              value={theta}
-              min={0.2}
-              max={1.2}
-              step={0.05}
-              onChange={(v) => {
-                // rounds away the float noise the slider's steps leave behind
-                const t = Math.round(v * 100) / 100;
-                setTheta(t);
-                actions.setTheta(t);
-              }}
-            />
-          </div>
-
-          {/* body count, only for scenes that are made of many stars */}
-          {p.n !== null ? (
-            <div className="field">
-              <span>
-                {preset === 2 ? 'stars per galaxy' : 'stars'} {n}
-              </span>
-              <Slider label={preset === 2 ? 'stars per galaxy' : 'stars'} valueText={String(n)} value={n} min={100} max={p.nMax} step={100} onChange={(v) => pickN(v)} />
+          {/* the scrolling part, so on short screens the hint at the bottom stays put */}
+          <div className="panel-body">
+            {/* scene picker, a row of tabs with a pill that slides to the picked scene */}
+            <div ref={sceneRow} className="scene-tabs" role="tablist" aria-label="scene">
+              {PRESETS.map((s, i) => (
+                <button key={s.name} type="button" role="tab" aria-selected={preset === i} onClick={() => pickPreset(i)}>
+                  {s.name}
+                </button>
+              ))}
+              <GlidePill hostRef={sceneRow} activeKey={preset} className="scene-pill" />
             </div>
-          ) : null}
 
-          {/* switches for the looks, none of them touch the physics */}
-          <div className="effects">
-            {/* lensing only means something on a scene with a black hole */}
-            {EFFECTS.filter((e) => e.key !== 'lensing' || p.lightSpeed !== undefined).map((e) => (
-              <label key={e.key}>
-                <input type="checkbox" checked={effects[e.key]} onChange={() => toggleEffect(e.key)} />
-                {e.label}
-              </label>
-            ))}
-          </div>
+            {/* pause and restart, play/pause is the main action so it gets the most room */}
+            <div className="buttons">
+              {/* play and pause, the magnetic lean is for mouse only */}
+              <button data-magnetic onClick={togglePause}>
+                <IconSwap swapKey={paused ? 'play' : 'pause'}>{paused ? 'play' : 'pause'}</IconSwap>
+              </button>
+              {/* restart throws the scene away, so it takes a hold instead of a tap */}
+              <HoldButton label="Hold to restart the scene" onConfirm={() => actions.load(preset, n)}>
+                restart
+              </HoldButton>
+            </div>
 
-          <Readouts />
+            {/* how many physics steps run per second, the timestep itself never changes */}
+            <div className="field">
+              <span>speed {SPEEDS[speedIndex]}x</span>
+              <Slider
+                label="simulation speed"
+                valueText={`${SPEEDS[speedIndex]}x`}
+                value={speedIndex}
+                max={SPEEDS.length - 1}
+                step={1}
+                onChange={(i) => {
+                  setSpeedIndex(i);
+                  actions.setSpeed(SPEEDS[i]);
+                }}
+              />
+            </div>
+
+            {/* tree accuracy, smaller is more exact and slower, bigger is faster and rougher */}
+            {/* stops at 0.2 because 0 is brute force, and one step of that at 10,000 stars froze the page for seconds */}
+            <div className="field">
+              <span>theta {theta.toFixed(2)}</span>
+              <Slider
+                label="tree accuracy theta"
+                valueText={theta.toFixed(2)}
+                value={theta}
+                min={0.2}
+                max={1.2}
+                step={0.05}
+                onChange={(v) => {
+                  // rounds away the float noise the slider's steps leave behind
+                  const t = Math.round(v * 100) / 100;
+                  setTheta(t);
+                  actions.setTheta(t);
+                }}
+              />
+            </div>
+
+            {/* body count, only for scenes that are made of many stars */}
+            {p.n !== null ? (
+              <div className="field">
+                <span>
+                  {preset === 2 ? 'stars per galaxy' : 'stars'} {n}
+                </span>
+                <Slider label={preset === 2 ? 'stars per galaxy' : 'stars'} valueText={String(n)} value={n} min={100} max={p.nMax} step={100} onChange={(v) => pickN(v)} />
+              </div>
+            ) : null}
+
+            {/* switches for the looks, none of them touch the physics */}
+            <div className="effects">
+              {/* lensing only means something on a scene with a black hole */}
+              {EFFECTS.filter((e) => e.key !== 'lensing' || p.lightSpeed !== undefined).map((e) => (
+                <label key={e.key}>
+                  <input type="checkbox" checked={effects[e.key]} onChange={() => toggleEffect(e.key)} />
+                  {e.label}
+                </label>
+              ))}
+            </div>
+
+            <Readouts />
+            </div>
+          {/* how to use the sim, pinned under the scrolling part */}
           <p className="hint">
             {TOUCH ? 'drag to turn, pinch to zoom, tap to drop in a body' : 'drag to turn, scroll to zoom, click to drop in a body, space to pause'}
           </p>

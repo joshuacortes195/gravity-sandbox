@@ -22,15 +22,18 @@
         padding: 10px; border-radius: 8px; background: rgba(10, 14, 22, 0.8);
         font: 12px/1.4 ui-monospace, Menlo, monospace; color: #9ab;
         display: flex; flex-direction: column; gap: 8px;
-        /* scrolls instead of running off the bottom on short screens */
-        max-height: calc(100vh - 36px); overflow-y: auto;
+        /* the panel stops at the screen height, the body inside it scrolls instead */
+        max-height: calc(100vh - 36px); overflow: hidden;
       }
+      /* styling for the scrolling part under the header, the hint sits below it and stays in view */
+      .panel .panel-body { display: flex; flex-direction: column; gap: 8px; flex: 1 1 auto; min-height: 0; overflow-y: auto; }
       /* styling for the title row: name on the left, code link and hide button on the right */
-      .panel header { display: flex; align-items: center; gap: 8px; }
+      .panel header { display: flex; align-items: center; gap: 8px; flex-shrink: 0; }
       .panel h1 { flex: 1; margin: 0; font-size: 13px; font-weight: 600; color: #cde; }
       /* styling for the code link, tall enough for a finger */
-      .panel a { color: #8ab4f8; display: inline-flex; align-items: center; min-height: 44px; }
-      .panel header button { cursor: pointer; }
+      .panel a { color: #8ab4f8; display: inline-flex; align-items: center; justify-content: center; min-width: 44px; min-height: 44px; }
+      /* the hide/show button is at least 44px wide too, so a thumb can hit it */
+      .panel header button { cursor: pointer; min-width: 44px; }
       /* styling for labels and the name above each slider */
       .panel label, .panel .field { display: flex; flex-direction: column; gap: 2px; }
       /* styling for buttons, 44px tall so a finger can hit them */

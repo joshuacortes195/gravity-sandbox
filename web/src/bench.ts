@@ -5,7 +5,7 @@ import type { Sim } from './wasm/sim';
 import { PRESETS } from './presets';
 
 // times every build of the physics on the same scenes, so the speedups come from one page in one browser
-// open /bench.html, it prints a table and leaves the raw numbers on window.bench
+// open /bench.html and press run benchmark, it prints a table and leaves the raw numbers on window.bench
 
 // how long steps run before timing starts, and how the timed steps are grouped
 // safari first runs wasm through a quick compile and swaps in the fast one later, so the warmup goes by time
@@ -76,39 +76,59 @@ function show(status: string) {
   ].join('\n');
 }
 
-// thread counts to try on the threaded build: 1, 2, 4, ... up to the core count
-const threadCounts: number[] = [];
-for (let k = 1; k <= navigator.hardwareConcurrency; k *= 2) threadCounts.push(k);
+// the button that starts a run, it is greyed out until the run is over
+const runButton = document.getElementById('run') as HTMLButtonElement;
 
-// every build on every scene, the threaded one at each thread count (brute force is not threaded)
-const builds: [string, () => Promise<Sim>][] = [
-  ['plain', createPlain],
-  ['simd', createSimd],
-];
-if (crossOriginIsolated) builds.push(['mt', createMt]);
+// one built sim per build, kept between runs so a second run does not start the threads again
+const sims = new Map<string, Sim>();
 
-for (const [name, create] of builds) {
-  const sim = await create();
-  for (const c of CASES) {
-    for (const k of name === 'mt' && !c.brute ? threadCounts : [1]) {
-      show(`running ${name} x${k} on ${c.label}...`);
-      // stops the old helpers and lets their workers go back to the pool before asking for new ones
+// runs every build on every scene and prints the table, only when the button is pressed
+async function runBench() {
+  runButton.disabled = true;
+  rows.length = 0;
+  try {
+    // thread counts to try on the threaded build: 1, 2, 4, ... up to the core count
+    const threadCounts: number[] = [];
+    for (let k = 1; k <= navigator.hardwareConcurrency; k *= 2) threadCounts.push(k);
+
+    // every build on every scene, the threaded one at each thread count (brute force is not threaded)
+    const builds: [string, () => Promise<Sim>][] = [
+      ['plain', createPlain],
+      ['simd', createSimd],
+    ];
+    if (crossOriginIsolated) builds.push(['mt', createMt]);
+
+    for (const [name, create] of builds) {
+      // reuses the sim from an earlier run if there is one
+      const sim = sims.get(name) ?? (await create());
+      sims.set(name, sim);
+      for (const c of CASES) {
+        for (const k of name === 'mt' && !c.brute ? threadCounts : [1]) {
+          show(`running ${name} x${k} on ${c.label}...`);
+          // stops the old helpers and lets their workers go back to the pool before asking for new ones
+          if (name === 'mt') sim._threads(1);
+          await pause();
+          if (name === 'mt') sim._threads(k);
+          const { bodies, ms } = time(sim, c);
+          rows.push({ build: name, threads: k, scene: c.label, bodies, msPerStep: ms });
+        }
+      }
       if (name === 'mt') sim._threads(1);
-      await pause();
-      if (name === 'mt') sim._threads(k);
-      const { bodies, ms } = time(sim, c);
-      rows.push({ build: name, threads: k, scene: c.label, bodies, msPerStep: ms });
     }
+
+    show('done');
+    // raw numbers for copying into results/
+    (window as unknown as { bench: unknown }).bench = {
+      userAgent: navigator.userAgent,
+      crossOriginIsolated,
+      cores: navigator.hardwareConcurrency,
+      theta: THETA,
+      rows,
+    };
+  } finally {
+    runButton.disabled = false;
   }
-  if (name === 'mt') sim._threads(1);
 }
 
-show('done');
-// raw numbers for copying into results/
-(window as unknown as { bench: unknown }).bench = {
-  userAgent: navigator.userAgent,
-  crossOriginIsolated,
-  cores: navigator.hardwareConcurrency,
-  theta: THETA,
-  rows,
-};
+// starts a run on click
+runButton.addEventListener('click', () => void runBench());
