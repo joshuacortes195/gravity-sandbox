@@ -42,10 +42,39 @@ Each scene's timestep and softening were picked by running it natively and watch
 | Black hole vs cluster | 1001 | 1.4e-03 through the first close pass, to t = 10 |
 | Disk galaxy | 2001 | 1.5e-05 to t = 10 |
 
+## Do threads help the live page?
+
+Yes, once there are a couple of thousand stars. The live page already runs on threads: Vercel sends the two headers browsers want before they allow shared memory, `crossOriginIsolated` is true there, and desktop Chrome gets the SIMD + threads build. I timed the page with one thread and with 4, taking turns, 5 runs each (Chrome 159, 4 core Intel Mac, 2026-12-23). Medians, lowest to highest in brackets:
+
+| Scene | Threads | Physics step | Work per frame | fps | Steps a second |
+| --- | --- | --- | --- | --- | --- |
+| Disk, 100 stars | 1 | 0.25 ms (0.24 to 0.26) | 1.3 ms | 60 | 120 |
+| | 4 | 0.29 ms (0.22 to 0.38) | 1.3 ms | 60 | 120 |
+| Disk, 2000 stars | 1 | 5.10 ms (5.08 to 5.16) | 10.7 ms | 60 | 120 |
+| | 4 | 2.77 ms (2.75 to 2.86) | 6.5 ms | 60 | 120 |
+| Disk, 10,000 stars | 1 | 25.33 ms (25.16 to 25.51) | 26.2 ms | 37.5 (37.1 to 37.7) | 38 |
+| | 4 | 9.84 ms (7.96 to 10.09) | 18.4 ms | 53.2 (51.7 to 56.3) | 96 |
+| Collision, the opening scene | 1 | 5.65 ms (5.36 to 5.71) | 11.6 ms | 60 | 120 |
+| | 4 | 3.14 ms (3.12 to 3.29) | 7.2 ms | 60 | 120 |
+| Collision at 8x speed | 1 | 4.75 ms (4.73 to 4.76) | 14.8 ms | 60 | 180 |
+| | 4 | 2.08 ms (2.07 to 2.08) | 13.5 ms | 60 | 372 |
+
+At the settings the page opens with you can't see the difference: one thread already holds 60 fps and full speed, and threads only free up time in each frame. You see it when you ask for more. 10,000 stars run 2.5 times faster and smoother, and the collision at 8x runs twice as fast. At 100 stars there is nothing to gain. Both sides land on exactly the same positions and velocities, bit for bit.
+
+To repeat it (Node 22 and Chrome, nothing to install, about 8 minutes):
+
+```bash
+# the real page, 5 rounds of one thread against every core
+node tools/thread_check.mjs https://gravity-sandbox-teal.vercel.app 5
+```
+
+For the physics alone, open `/bench.html` and press Compare threads. The how, the load on the machine and every run are in [results/speedups.md](results/speedups.md#does-the-live-page-gain-from-threads).
+
 ## What it does
 
 - Simulates thousands of stars, planets and black holes pulling on each other
 - Comes with five scenes: a mini solar system, the figure-eight three-body orbit, a galaxy collision, a black hole tearing apart a star cluster, and a single disk galaxy
+- Tells you what to look for in each scene, one line along the bottom
 - Has a control panel for pause, speed, tree accuracy (theta) and the number of stars. Space pauses, and the panel folds away
 - Picks the fastest build the browser allows (threads, then SIMD, then plain) and only downloads that one
 - Has a phone layout with touch controls, fewer stars, one thread and the panel folded up to start. I have not tested it on real phones yet
@@ -110,7 +139,7 @@ npm run dev
 | --- | --- |
 | `core/` | The C++ physics core |
 | `tests/` | Native tests, written with doctest |
-| `tools/` | `run_scene`, a small CLI that runs the two-body orbit and prints energy drift, `benchmark`, which times brute force against Barnes-Hut, `disk_check` for disk stability and `preset_check` for each browser scene's energy drift |
+| `tools/` | `run_scene`, a small CLI that runs the two-body orbit and prints energy drift, `benchmark`, which times brute force against Barnes-Hut, `disk_check` for disk stability `preset_check` for each browser scene's energy drift, and `thread_check.mjs`, which times the live page on one thread and on every core |
 | `wasm/` | The functions the web page calls into the C++ core |
 | `web/` | The Vite + TypeScript app that draws the sim with three.js |
 | `third_party/` | The doctest header |

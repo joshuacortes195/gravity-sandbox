@@ -68,7 +68,113 @@ The same pragma also vectorizes the native build, so native brute force got abou
 
 ## Main page
 
-The main page in the same Chrome, cross-origin isolated, picked the threaded build with 4 threads. On the galaxy collision preset (2002 bodies, 1x speed, theta 0.7) about 10 seconds after load the readout showed 60 fps, 3.69 ms per step and 120 steps a second, with no console errors. That was one reading at commit 739ac8c, before the fix (the fix does not touch the tree code the main page uses). Its ms/step includes the time the main thread spins waiting on its helpers. 3.69 ms is well above the 2.14 ms the benchmark page measured for the same scene on 4 threads, and close to one thread (4.36 ms). The main page read it about 10 seconds into the scene while the benchmark times the start, and the main page is also drawing every frame, but I have not checked which of those explains the gap, so this one reading does not show threads helping the live page.
+The main page in the same Chrome, cross-origin isolated, picked the threaded build with 4 threads. On the galaxy collision preset (2002 bodies, 1x speed, theta 0.7) about 10 seconds after load the readout showed 60 fps, 3.69 ms per step and 120 steps a second, with no console errors. That was one reading at commit 739ac8c, before the fix (the fix does not touch the tree code the main page uses). Its ms/step includes the time the main thread spins waiting on its helpers. 3.69 ms is well above the 2.14 ms the benchmark page measured for the same scene on 4 threads, and close to one thread (4.36 ms). The main page read it about 10 seconds into the scene while the benchmark times the start, and the main page is also drawing every frame, but I have not checked which of those explains the gap, so this one reading does not show threads helping the live page. (Settled since, see the next section.)
+
+## Does the live page gain from threads?
+
+Yes from about 2000 bodies up, no at 100. Measured 2026-12-23 on the Mac, one thread against 4, taking turns.
+
+How the live page runs: Vercel sends `Cross-Origin-Opener-Policy: same-origin` and `Cross-Origin-Embedder-Policy: require-corp`, `crossOriginIsolated` read true on the live page in Chrome, and the panel said simd + threads on 4 threads. So it already uses them, and nothing about how it picks a build had to change.
+
+- Machine: Intel Core i5-8259U @ 2.30GHz, 4 physical / 8 logical cores, 8 GB RAM, macOS 15.7.7. Chrome reports 4 cores, so 4 threads is what the page uses
+- Browser: Chrome 159.0.8154.113, a visible 1280 x 800 window with a fresh profile
+- One thread means the simd build, which is what the page falls back to without shared memory. The script gets it by making the browser claim one core, the page itself is not changed
+- Same scene, seed 1, theta 0.7. The disk is at the bottom, the default and the top of its slider
+
+### The real page
+
+The live site at 0e18f8d, `node tools/thread_check.mjs https://gravity-sandbox-teal.vercel.app 5`. Every run is a fresh page load, 2.5 seconds to settle, then 5 seconds of reading. Who goes first swaps every round. ms per step and steps a second are the panel's own numbers, "work" is the time the page spends inside one animation frame, physics and drawing calls together (the GPU's own time is not in it), and p95 gap is the time between frames that 95% of frames beat.
+
+The medians and the range are in the [README](../README.md#do-threads-help-the-live-page).
+
+- 2000 bodies: the step is 1.8x faster, and a frame's work drops from about 11 ms to about 7 ms. Both sides sit at the screen's 60 fps and the full 120 steps a second, so nobody can see it
+- 10,000 stars: 2.6x faster steps, 37.5 to 53.2 fps, 38 to 96 steps a second. Neither side keeps up with the 120 it asks for
+- the collision at 8x: 180 to 372 steps a second. The 12 ms physics budget sets the pace there, and threads fit twice the steps in it
+- 100 stars: 0.25 against 0.29 ms, and the ranges overlap. Not a difference either way
+
+An earlier sitting the same day, five rounds at a load average of 3 to 5, gave the same picture: 4.87 to 2.51 ms on the 2000 star disk, 25.61 to 8.22 ms at 10,000, 5.49 to 2.84 ms on the collision, and 0.21 to 0.27 ms at 100 stars. It had no 8x rows.
+
+The old question on this page, why the live page read 3.69 ms on 4 threads when the benchmark said 4.36 ms for one, most likely came from comparing two different pages. A step costs more on the live page than on the benchmark page whether it has one thread (5.65 against 4.51 ms) or 4 (3.14 against 1.51 ms). Compared with itself, the live page gains. Part of it is that the live page runs only a step or two and then waits for the next frame: at 8x, with several steps in a row, both sides got quicker per step. I did not work out why.
+
+### The physics on its own
+
+The Compare threads button on `bench.html`: no drawing, both builds do the same steps of the same scene, 12 rounds taking turns, on a local production build at 5bb5f8a. It then checks every position and velocity of the two against each other, and they matched bit for bit on all 12 rows. Each cell is the median of 12 rounds with the lowest and highest.
+
+| Scene | Bodies | Page load | Load average | 1 thread, ms per step | 4 threads, ms per step | Faster by | Steps compared |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| disk 100 | 101 | 1 | 13.3 | 0.078 (0.070 to 0.081) | 0.059 (0.053 to 0.067) | 1.33x | 24000 |
+| disk 100 | 101 | 2 | 11.5 | 0.075 (0.069 to 0.079) | 0.057 (0.053 to 0.065) | 1.32x | 24000 |
+| disk 100 | 101 | 3 | 11.5 | 0.077 (0.069 to 0.079) | 0.057 (0.053 to 0.061) | 1.35x | 24000 |
+| disk 2000 | 2001 | 1 | 13.3 | 3.720 (3.444 to 3.828) | 1.282 (1.167 to 1.506) | 2.90x | 660 |
+| disk 2000 | 2001 | 2 | 11.5 | 3.526 (3.376 to 3.718) | 1.196 (1.162 to 1.406) | 2.95x | 720 |
+| disk 2000 | 2001 | 3 | 11.5 | 3.536 (3.437 to 3.710) | 1.319 (1.158 to 1.498) | 2.68x | 696 |
+| disk 10000 | 10001 | 1 | 13.3 | 25.781 (24.304 to 26.849) | 7.214 (6.891 to 7.991) | 3.57x | 96 |
+| disk 10000 | 10001 | 2 | 11.5 | 25.082 (24.446 to 26.439) | 7.719 (6.959 to 8.071) | 3.25x | 96 |
+| disk 10000 | 10001 | 3 | 11.5 | 25.964 (24.687 to 26.602) | 7.567 (6.968 to 8.284) | 3.43x | 96 |
+| collision 2x1000 | 2002 | 1 | 13.3 | 4.511 (4.297 to 4.623) | 1.464 (1.407 to 1.629) | 3.08x | 528 |
+| collision 2x1000 | 2002 | 2 | 11.5 | 4.479 (4.189 to 4.621) | 1.522 (1.403 to 1.652) | 2.94x | 540 |
+| collision 2x1000 | 2002 | 3 | 11.5 | 4.702 (4.415 to 4.801) | 1.512 (1.396 to 1.636) | 3.11x | 540 |
+
+About 1.3x at 101 bodies, 2.7x to 3.0x at 2001, 3.3x to 3.6x at 10,001 and 2.9x to 3.1x on the collision. In an earlier sitting with another job using 3 cores, two of the 12 rows came out far lower (0.52x at 101 bodies, 2.02x on the collision) and the rest agreed with these, so a busy machine can eat the gain on small scenes.
+
+### Every run on the real page
+
+Load is the machine's one minute load average just before the run. Other work was going on in the background the whole time, mostly file indexing.
+
+| Scene | Threads | Round | Load | fps | p95 gap, ms | Work, ms | ms/step | Steps/s | Sim time at the end |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| disk, 100 stars | 1 | 1 | 6.3 | 60.0 | 18.5 | 1.3 | 0.26 | 120 | 1.80 |
+| disk, 100 stars | 4 | 1 | 5.9 | 60.0 | 18.5 | 1.2 | 0.22 | 120 | 1.76 |
+| disk, 100 stars | 4 | 2 | 5.7 | 60.0 | 18.5 | 1.3 | 0.29 | 120 | 1.74 |
+| disk, 100 stars | 1 | 2 | 5.9 | 60.0 | 18.4 | 1.3 | 0.25 | 120 | 1.72 |
+| disk, 100 stars | 1 | 3 | 5.3 | 60.0 | 18.5 | 1.3 | 0.26 | 120 | 1.72 |
+| disk, 100 stars | 4 | 3 | 5.0 | 60.0 | 18.5 | 1.5 | 0.36 | 120 | 1.72 |
+| disk, 100 stars | 4 | 4 | 5.2 | 60.0 | 18.4 | 1.3 | 0.28 | 120 | 1.71 |
+| disk, 100 stars | 1 | 4 | 6.2 | 60.0 | 18.4 | 1.3 | 0.25 | 120 | 1.72 |
+| disk, 100 stars | 1 | 5 | 5.9 | 60.0 | 18.5 | 1.3 | 0.24 | 120 | 1.71 |
+| disk, 100 stars | 4 | 5 | 5.6 | 60.0 | 18.4 | 1.5 | 0.38 | 120 | 1.73 |
+| disk, 2000 stars | 1 | 1 | 5.6 | 60.0 | 18.3 | 10.8 | 5.10 | 120 | 1.73 |
+| disk, 2000 stars | 4 | 1 | 5.3 | 60.0 | 18.4 | 6.5 | 2.76 | 120 | 1.74 |
+| disk, 2000 stars | 4 | 2 | 5.4 | 60.0 | 18.3 | 6.4 | 2.75 | 120 | 1.75 |
+| disk, 2000 stars | 1 | 2 | 4.8 | 60.0 | 18.0 | 10.7 | 5.10 | 120 | 1.74 |
+| disk, 2000 stars | 1 | 3 | 4.5 | 60.0 | 18.1 | 10.7 | 5.08 | 120 | 1.74 |
+| disk, 2000 stars | 4 | 3 | 4.1 | 60.0 | 18.3 | 6.4 | 2.77 | 120 | 1.75 |
+| disk, 2000 stars | 4 | 4 | 5.0 | 60.0 | 18.4 | 6.6 | 2.86 | 120 | 1.74 |
+| disk, 2000 stars | 1 | 4 | 4.7 | 60.0 | 18.3 | 10.8 | 5.16 | 120 | 1.74 |
+| disk, 2000 stars | 1 | 5 | 4.6 | 60.0 | 18.2 | 10.6 | 5.13 | 120 | 1.75 |
+| disk, 2000 stars | 4 | 5 | 4.7 | 60.0 | 18.4 | 6.5 | 2.77 | 120 | 1.74 |
+| disk, 10000 stars | 1 | 1 | 4.8 | 37.4 | 34.8 | 26.2 | 25.25 | 38 | 0.57 |
+| disk, 10000 stars | 4 | 1 | 5.0 | 55.1 | 32.6 | 17.5 | 8.54 | 105 | 1.62 |
+| disk, 10000 stars | 4 | 2 | 6.2 | 51.7 | 33.3 | 20.6 | 10.09 | 93 | 1.37 |
+| disk, 10000 stars | 1 | 2 | 6.7 | 37.1 | 34.9 | 26.3 | 25.51 | 38 | 0.52 |
+| disk, 10000 stars | 1 | 3 | 6.4 | 37.5 | 34.8 | 26.3 | 25.39 | 37 | 0.57 |
+| disk, 10000 stars | 4 | 3 | 5.9 | 53.2 | 33.3 | 18.4 | 9.84 | 96 | 1.39 |
+| disk, 10000 stars | 4 | 4 | 6.2 | 52.2 | 33.4 | 20.2 | 9.87 | 96 | 1.41 |
+| disk, 10000 stars | 1 | 4 | 6.2 | 37.7 | 34.9 | 26.0 | 25.16 | 38 | 0.54 |
+| disk, 10000 stars | 1 | 5 | 6.5 | 37.5 | 34.7 | 26.2 | 25.33 | 38 | 0.54 |
+| disk, 10000 stars | 4 | 5 | 5.9 | 56.3 | 31.8 | 17.0 | 7.96 | 111 | 1.68 |
+| collision, 2x1000 stars | 1 | 1 | 6.2 | 60.0 | 18.1 | 10.9 | 5.36 | 120 | 1.73 |
+| collision, 2x1000 stars | 4 | 1 | 5.6 | 60.0 | 18.6 | 7.2 | 3.13 | 120 | 1.74 |
+| collision, 2x1000 stars | 4 | 2 | 5.3 | 60.0 | 18.3 | 7.2 | 3.12 | 120 | 1.76 |
+| collision, 2x1000 stars | 1 | 2 | 5.0 | 60.0 | 18.2 | 11.4 | 5.63 | 120 | 1.74 |
+| collision, 2x1000 stars | 1 | 3 | 4.9 | 60.0 | 18.2 | 11.6 | 5.66 | 120 | 1.74 |
+| collision, 2x1000 stars | 4 | 3 | 4.6 | 60.0 | 18.4 | 7.4 | 3.23 | 121 | 1.75 |
+| collision, 2x1000 stars | 4 | 4 | 4.4 | 60.0 | 18.5 | 7.4 | 3.29 | 120 | 1.75 |
+| collision, 2x1000 stars | 1 | 4 | 4.0 | 60.0 | 18.1 | 11.7 | 5.71 | 120 | 1.75 |
+| collision, 2x1000 stars | 1 | 5 | 4.0 | 60.0 | 18.1 | 11.7 | 5.65 | 120 | 1.72 |
+| collision, 2x1000 stars | 4 | 5 | 3.9 | 60.0 | 18.4 | 7.2 | 3.14 | 120 | 1.76 |
+| collision at 8x speed | 1 | 1 | 3.6 | 60.0 | 18.6 | 14.9 | 4.76 | 180 | 2.62 |
+| collision at 8x speed | 4 | 1 | 4.0 | 60.0 | 18.5 | 13.4 | 2.08 | 372 | 5.88 |
+| collision at 8x speed | 4 | 2 | 4.0 | 60.0 | 18.3 | 13.5 | 2.07 | 373 | 5.97 |
+| collision at 8x speed | 1 | 2 | 4.5 | 60.0 | 18.4 | 14.8 | 4.75 | 180 | 2.62 |
+| collision at 8x speed | 1 | 3 | 4.4 | 60.0 | 18.4 | 14.9 | 4.73 | 180 | 2.61 |
+| collision at 8x speed | 4 | 3 | 4.5 | 60.0 | 18.4 | 13.4 | 2.07 | 372 | 5.99 |
+| collision at 8x speed | 4 | 4 | 5.0 | 60.0 | 18.4 | 13.6 | 2.08 | 373 | 5.98 |
+| collision at 8x speed | 1 | 4 | 4.8 | 60.0 | 18.4 | 14.8 | 4.75 | 180 | 2.60 |
+| collision at 8x speed | 1 | 5 | 4.7 | 60.0 | 18.5 | 14.8 | 4.75 | 180 | 2.61 |
+| collision at 8x speed | 4 | 5 | 4.7 | 60.0 | 18.5 | 13.5 | 2.08 | 372 | 5.99 |
+
+What this doesn't cover: one Mac, one browser, and only the first few seconds of each scene.
 
 ## Not measured
 
@@ -146,4 +252,4 @@ The main page on the same machine, galaxy collision at 1x and theta 0.7, read fr
 | live site | 597f2a9 | simd + threads | 16 | 0.89 | 119 |
 | `vite preview` of the production build | the review fixes, before they were committed | simd + threads | 16 | 1.31 | 119 |
 
-Both are close to the benchmark's 0.98 ms on 16 threads and far under its 3.67 ms plain, so on this machine threads do help the live page. The Mac reading above, where they seemed not to, is still not explained.
+Both are close to the benchmark's 0.98 ms on 16 threads and far under its 3.67 ms plain, so on this machine threads do help the live page. The Mac reading above, where they seemed not to, is settled in [its own section](#does-the-live-page-gain-from-threads).

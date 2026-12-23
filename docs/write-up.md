@@ -42,6 +42,8 @@ I made these before writing any physics code. The full table with reasons is in 
 
 **SIMD helps brute force, threads help the tree.** In Chrome 155 on the Mac, SIMD makes brute force 2.44x faster (18.71 to 7.66 ms a step at 2001 bodies) and does nothing for the tree walk, which branches on every cube. 4 threads make the tree 3.26x faster on a 10,000 star disk (24.55 to 7.54 ms a step), and 2.09x to 2.72x on the scenes of 1000 to 2000 bodies. On a 16 thread Windows desktop, 16 threads make the tree 3.00x to 5.08x faster than the plain build and beat 8 and 4 on every scene, so desktops use every core. ([speedups.md](../results/speedups.md))
 
+**Threads help the live page too, but only show when you ask for a lot.** One early reading on the Mac made it look like they did nothing, so I timed the page properly, one thread against 4, taking turns. The step gets 1.8x faster at 2000 bodies, which you can't see because one thread already holds 60 fps there. At 10,000 stars it goes from 37.5 to 53.2 fps and from 38 to 96 steps a second. At 100 stars there is no difference. The early reading had compared two different pages. ([speedups.md](../results/speedups.md#does-the-live-page-gain-from-threads))
+
 **Every scene keeps its energy.** Each scene's timestep and softening were picked by running it natively and watching the energy:
 
 | Scene | Bodies | Worst energy drift |
@@ -71,5 +73,4 @@ I made these before writing any physics code. The full table with reasons is in 
 ## What is not done
 
 - Safari, Firefox and phones are not measured, and I have not checked that Safari draws from views into shared memory
-- On the Mac, one reading of the live page did not show threads helping (3.69 ms a step on 4 threads, close to the one thread time), even though the benchmark page does. On the Windows desktop they clearly help the live page, so I have not worked out what was different
 - 32-bit positions mean a slow body far from the origin can stop moving, because its step is smaller than the gap between floats there. The scenes stay near the origin to avoid it

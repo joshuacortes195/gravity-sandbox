@@ -128,7 +128,7 @@ Written test first.
 - Done when: the speedups are in `results/` with the browser and version they were measured in
 - Result: in Chrome 155, SIMD makes brute force 2.44x faster and leaves the tree walk unchanged, and 4 threads make the tree 3.26x faster at 10,000 bodies (2.09x to 2.72x on the scenes of 1000 to 2000 bodies). Numbers in `results/speedups.md`
 - Found while building it: SIMD did nothing at first. The compiler would not reorder the brute force sum, and a one line pragma fixed that. Native brute force got about 2.2x faster too, so I reran the Barnes-Hut benchmark and the tree's lead shrank
-- Still open: Safari, Firefox and phones are not measured, and I have not confirmed WebGL draws from views into shared memory in Safari. One reading of the live page showed no clear gain from threads, which I have not explained yet. On the Windows desktop threads do help the live page (0.89 ms a step on 16 threads against 3.67 ms plain, `results/speedups.md`), so the Mac reading is still the odd one out
+- Still open: Safari, Firefox and phones are not measured, and I have not confirmed WebGL draws from views into shared memory in Safari. The live page does gain from threads on the Mac from about 2000 bodies up, measured with both sides taking turns (`results/speedups.md`)
 
 ### Phase 6: polish and ship (done)
 
