@@ -6,6 +6,7 @@ uniform vec3 camPos;    // camera position from the hole, in M, world axes
 uniform mat3 camRot;    // turns camera space directions into world directions
 uniform vec2 tanHalf;   // tan of half the view across and up
 uniform mat4 viewProj;  // world to screen, used to find where an escaped ray's light sits in the picture
+uniform bool smooth4;   // average four rays per pixel around the ring
 uniform float bTrace;   // rays passing closer than this get traced, the rest use the formula
 uniform float outer;    // disk outer edge
 uniform float peak;     // hottest ring temperature in kelvin
@@ -13,12 +14,12 @@ uniform float time;     // how far the gas has turned, in M (light crossing time
 varying vec2 vUv;
 
 const float ESCAPE_R = 1e5;
-const float STEP_FRAC = 0.01;
+const float STEP_FRAC = 0.025;
 const float MAX_STEP_FRAC = 0.1;
 // a ray heading out stops once the bend it has left, (3/4) b^3 / r^4, is under this many radians
 const float BEND_TOL = 1e-4;
 // about six laps of the photon sphere, anything still going counts as falling in
-const int MAX_STEPS = 4000;
+const int MAX_STEPS = 1600;
 
 // the pull of gravity on light, -3M h^2 x / r^5, h is the ray's angular momentum
 vec3 accel(vec3 pos, vec3 vel) {
@@ -117,10 +118,10 @@ float noise3(vec3 p) {
   return mix(mix(a, b, f.y), mix(c, d, f.y), f.z);
 }
 
-// stacks 5 sizes of bumps, big soft ones plus finer and finer detail
+// stacks 3 sizes of bumps. finer ones would be thinner than a pixel here, and those only shimmer
 float fbm(vec3 p) {
-  float sum = 0.0, amp = 0.5;
-  for (int i = 0; i < 5; ++i) {
+  float sum = 0.0, amp = 0.55;
+  for (int i = 0; i < 3; ++i) {
     sum += amp * noise3(p);
     p = p * 2.03 + 17.1;
     amp *= 0.5;
@@ -159,15 +160,16 @@ vec3 seen(vec3 dir) {
   return onScreen ? texture2D(tDiffuse, clamp(uv, 0.0, 1.0)).rgb : star_sky(dir);
 }
 
-void main() {
-  // this pixel's direction in the world
-  vec3 d = normalize(camRot * vec3((vUv * 2.0 - 1.0) * tanHalf, -1.0));
+// everything the light at one spot of the screen went through on its way here. b comes back too, how close it passed the hole
+vec3 follow(vec2 uv, out float b) {
+  // this spot's direction in the world
+  vec3 d = normalize(camRot * vec3((uv * 2.0 - 1.0) * tanHalf, -1.0));
   // a camera holding still near the hole sees the sky squeezed sideways, so the sideways part gets stretched
   float rCam = length(camPos);
   vec3 out_ = camPos / rCam;
   vec3 v = dot(d, out_) * out_ + (d - dot(d, out_) * out_) / sqrt(1.0 - 2.0 / rCam);
   // how close the ray would pass the hole, it never changes along the way
-  float b = length(cross(camPos, v));
+  b = length(cross(camPos, v));
 
   // far out the bend is small and a formula is good to under a pixel: the pull of 3M b^2 / r^4 added up along a
   // straight line from here on, (2 - 3s + s^3) / b where s is how much the ray already points away from the hole.
@@ -175,10 +177,11 @@ void main() {
   if (b > bTrace) {
     vec3 u = normalize(v);
     float s = dot(out_, u);
-    float bend = (2.0 - 3.0 * s + s * s * s) / b;
+    float swing = 2.0 - 3.0 * s + s * s * s;
+    // plus the next, smaller piece of the bend, 15 pi M^2 / 4b^2 from far away, shared out along the way like the first one
+    float bend = swing / b + swing * 0.25 * 11.781 / (b * b);
     vec3 toward = normalize(dot(out_, u) * u - out_);
-    gl_FragColor = vec4(seen(cos(bend) * u + sin(bend) * toward), 1.0);
-    return;
+    return seen(cos(bend) * u + sin(bend) * toward);
   }
 
   // near the hole, follow the ray until it falls in, escapes or the gas in front of it is solid
@@ -200,12 +203,17 @@ void main() {
       color = through * seen(toWorld(normalize(vel)));
       break;
     }
-    vec3 prev = pos;
-    // 1% of r steps, bigger once the ray is past b and nearly straight, never over 10% of r
-    rk4_step(pos, vel, min(STEP_FRAC * max(1.0, r / max(b, 1e-3)), MAX_STEP_FRAC) * r);
+    vec3 prev = pos, prevVel = vel;
+    // 2.5% of r steps, bigger once the ray is past b and nearly straight, never over 10% of r
+    float dl = min(STEP_FRAC * max(1.0, r / max(b, 1e-3)), MAX_STEP_FRAC) * r;
+    rk4_step(pos, vel, dl);
     // crossed the disk plane this step, the ray picks up the gas glow there and gets dimmer, then keeps going
     if (prev.y != 0.0 && (prev.y > 0.0) != (pos.y > 0.0)) {
-      vec3 hit = mix(prev, pos, prev.y / (prev.y - pos.y));
+      // the ray curves during the step, so step again to where it should cross and slide the last bit along its heading.
+      // a straight line between the two ends shows up as stairs in the rings
+      vec3 hit = prev, way = prevVel;
+      rk4_step(hit, way, dl * prev.y / (prev.y - pos.y));
+      hit -= way * (hit.y / (abs(way.y) > 1e-4 ? way.y : 1e9));
       float hit_r = length(hit);
       if (hit_r >= 6.0 && hit_r <= outer) {
         float thick = gas(hit, hit_r);
@@ -217,5 +225,19 @@ void main() {
     }
   }
   // half brightness, since the scene's own glow pass comes after and brightens it again
-  gl_FragColor = vec4(color + aces(0.5 * glow), 1.0);
+  return color + aces(0.5 * glow);
+}
+
+void main() {
+  float b;
+  vec3 c = follow(vUv, b);
+  // the gas ring and the light bent round the hole have detail finer than a pixel, so those pixels average four rays.
+  // only a small patch of the screen needs it, everywhere else one is plenty
+  if (smooth4 && b < outer * 1.15) {
+    vec2 px = vec2(dFdx(vUv.x), dFdy(vUv.y));
+    float skip;
+    c += follow(vUv + px * vec2(0.375, 0.125), skip) + follow(vUv + px * vec2(-0.125, 0.375), skip) + follow(vUv + px * vec2(-0.375, -0.25), skip);
+    c *= 0.25;
+  }
+  gl_FragColor = vec4(c, 1.0);
 }

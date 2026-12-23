@@ -95,3 +95,15 @@ That does not match the first reading exactly. The first one had bursts of fast 
 - every frame I timed spent at most about 14 ms on its own work, and none spent a second
 
 I'm treating the stall as a browser window effect unless it shows up again in a window in front.
+
+## New visuals, before and after
+
+Measured 2026-12-23 on the Intel Mac (Core i5-8259U, Iris Plus 655), Chrome in a 1280 x 720 window at pixel ratio 1, dev server, default body counts, frame rate from the panel. The old build (a2d2cf0) and the new one took turns, two rounds each, and both rounds agreed to the frame.
+
+| Scene | before | after |
+| --- | --- | --- |
+| Galaxy collision, 2002 bodies | 60 fps | 60 fps |
+| Black hole vs cluster, starting view | 5 fps | 30 fps |
+| Black hole vs cluster, zoomed in on the hole | 4 fps | 8 fps |
+
+The Mac was running slow in that sitting. Earlier the same night the starting view read 11 fps on the old build and 60 on the new one, so only compare rows from the same sitting. 60 is the screen's limit. I haven't measured a real phone.

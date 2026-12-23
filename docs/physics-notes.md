@@ -329,13 +329,23 @@ sin(alpha) = (3 sqrt(3) M / r) sqrt(1 - 2M / r)
 
 Far from the hole light barely bends, so tracing it is a lot of work for a tiny bend. So every ray first gets its impact parameter b, how close it would pass the hole if it went straight. Far out, the bend still ahead of the ray is
 
-bend = (2 - 3s + s^3) M / b
+bend = (2 - 3s + s^3) M / b  *  (1 + 15 pi M / 16b)
 
-where s is how much the ray already points away from the hole (the cosine between the ray and the line from the hole to the camera). From far away, s = -1 and that's the textbook 4M / b. I got it by adding up the tracer's pull, 3M b^2 / r^4, along a straight line. My first try was (2M / b)(1 + cos), the Newton shaped version. I checked both against the full trace on the CPU, and the Newton shaped one was off by 3 to 4 pixels for a camera at the scene's distance, because the pull on light falls off faster than Newton's. The new one is off by about one pixel at the switch over, and that leftover is the next term in the bend, 15 pi M^2 / 4b^2.
+where s is how much the ray already points away from the hole (the cosine between the ray and the line from the hole to the camera). From far away, s = -1 and that's the textbook 4M / b. I got it by adding up the tracer's pull, 3M b^2 / r^4, along a straight line. My first try was (2M / b)(1 + cos), the Newton shaped version. I checked both against the full trace on the CPU, and the Newton shaped one was off by 3 to 4 pixels for a camera at the scene's distance, because the pull on light falls off faster than Newton's. That fixed the first half of the formula, and what it still missed was the next term in the bend, 15 pi M^2 / 4b^2 from far away.
 
-So a ray only uses the formula when that next term is under half a pixel. On a 1080 pixel tall screen that's b above roughly 165M. Everything closer gets the full trace.
+On 2026-12-23 I added that term, the second half of the formula. I share it out along the way with the same (2 - 3s + s^3) shape, which is a guess and not a derivation, so I checked it against the full trace on the CPU, on a 1080 pixel tall screen:
 
-That cutoff is big. The scene's camera starts 224M from the hole, and even the corner of the screen has b of about 154M, so at the starting view every pixel gets traced and the shortcut does nothing. It only kicks in once you zoom out or look away from the hole. On this PC the starting view still runs fine, but I haven't checked phones, where lensing is on by default and the screen has twice the pixels per point. Adding the next term of the bend to the formula would shrink the cutoff a lot, if phones turn out to need it.
+| camera | b | first half only | both halves |
+| --- | --- | --- | --- |
+| 90M | 46M | 6.66 px off | 0.31 px |
+| 224M | 46M | 6.98 px | 0.54 px |
+| 224M | 60M | 4.01 px | 0.22 px |
+| 800M | 46M | 7.00 px | 0.56 px |
+| 800M | 100M | 1.41 px | 0.05 px |
+
+The first term it still leaves out is 128 M^3 / 3b^3, and a ray only uses the formula when that's under half a pixel. On a 1080 pixel tall screen that's b above roughly 46M. Everything closer gets the full trace.
+
+It used to be b above 165M, which was the whole screen at the starting view (the camera starts 224M from the hole and the corner of the screen has b of about 154M), so every pixel got traced. Now only a circle in the middle does. The steps also got bigger, 2.5% of r instead of 1%, and where a ray crosses the disk it takes one more exact step to land on it, since a straight line between two big steps drew stairs in the rings. Together that took the starting view on my Intel Mac from 5 fps to 30 in the same sitting (`results/browser.md`).
 
 ### The gas disk is a picture
 
@@ -363,8 +373,26 @@ Questions an interviewer might ask:
 - Why is the shadow bigger than the horizon? Light doesn't need to aim at the horizon to fall in. Anything that comes within the photon sphere at 3M spirals in, and seen from far away that edge sits at 3 sqrt(3) M, about 2.6 times the horizon radius
 - Why trace backward from the camera? Only light that reaches the camera matters, so one ray per pixel is all the work there is
 - Why does lensing make two images? The hole bends light passing on either side toward it, so light from one star can reach the camera around the left side and around the right side
-- How do you know the shortcut is safe? The term it leaves out is 15 pi M^2 / 4b^2, and the formula is only used where that's under half a pixel. I checked the switch over against the full trace
+- How do you know the shortcut is safe? The first term it leaves out is 128 M^3 / 3b^3, and the formula is only used where that's under half a pixel. I checked the switch over against the full trace
 - Is this general relativity? Only the drawing. The forces are still Newton's, so the motion right next to the hole is only roughly right
 - Is the disk real? No. It's drawn from the traced light but never simulated
 
 Code: `web/src/blackhole.frag` (the trace, the shortcut and the disk), the `lens` pass and `updateLens` in `web/src/main.ts`, `lightSpeed` and `tilt` in `web/src/presets.ts`.
+
+## Drawing the stars, the gas and the planets
+
+None of this is physics. The bodies move exactly as before, this is only what gets drawn at their positions.
+
+- One body in a galaxy sim stands for a crowd of stars, so each one is drawn as itself plus eight faint made up stars in a flat cloud around it. It's one draw call: each body is an instance of a nine point shape, and the position arrays still come straight out of wasm memory.
+- The gas is one big, very faint puff of light per body. Where bodies crowd together the puffs add up, so the glow follows the real density. It's all blur, so I draw it at a quarter of the width and height and scale it up, 16 times fewer pixels to fill.
+- A star too small to draw at its real size gets dimmer instead of staying a bright 3 pixel dot. Without that, zooming out piled all the light into a white blob.
+- The light is added up in linear numbers that can go past white, and a film style curve at the very end rolls it off. A pinch of noise smaller than one step of brightness hides the rings an 8 bit screen shows in a dark glow (dithering).
+- The sky is painted once into a picture when the page loads, from layered noise, so it costs nothing per frame. I hit a sharp edge in it: a random number built on `fract` jumped from 0 to 1 at cell 0 because two ways of rounding the same number landed on either side of it. Shifting the numbers a little fixed it.
+- Planets are flat dots shaded as if they were balls: the spot on the dot gives the direction the surface faces, and that against the direction of the sun gives day and night.
+
+Questions an interviewer might ask:
+
+- Are the extra stars simulated? No, and the readout's body count doesn't include them. The "gas and extra stars" switch removes them
+- Why draw the gas at a quarter size? The cost of big see through sprites is the pixels they cover, not how many there are, and nobody can see the missing detail in a blur
+
+Code: `web/src/looks.ts` (sky, gas, orbit trails), the star shader in `web/src/main.ts`, `puff`, `gas` and `spread` in `web/src/presets.ts`.

@@ -14,17 +14,24 @@ export interface Preset {
   lightSpeed?: number;
   // how far above the orbit plane the camera starts, in degrees, when the scene wants something other than the usual
   tilt?: number;
+  // looks only: how wide each body's gas puff is and how bright all the gas is together, how bright the stars are,
+  // how far its made up stars sit from it, and the sim time between trail points
+  puff?: number;
+  gas?: number;
+  shine?: number;
+  spread?: number;
+  trailEvery?: number;
 }
 
 export const PRESETS: Preset[] = [
-  { name: 'Solar system', dt: 0.01, eps: 0.001, n: null, nMax: 0, camera: 7, dot: 40, spawnMass: 0.001 },
-  { name: 'Figure-eight', dt: 0.005, eps: 0, n: null, nMax: 0, camera: 3, dot: 15, spawnMass: 0.3 },
+  { name: 'Solar system', dt: 0.01, eps: 0.001, n: null, nMax: 0, camera: 7, dot: 40, spawnMass: 0.001, trailEvery: 0.03 },
+  { name: 'Figure-eight', dt: 0.005, eps: 0, n: null, nMax: 0, camera: 3, dot: 15, spawnMass: 0.3, trailEvery: 0.02 },
   // n here is stars per galaxy, so the scene has twice that plus the two centers
-  { name: 'Galaxy collision', dt: 0.002, eps: 0.05, n: 1000, nMax: 5000, camera: 6, dot: 8, spawnMass: 0.3 },
+  { name: 'Galaxy collision', dt: 0.002, eps: 0.05, n: 1000, nMax: 5000, camera: 6, dot: 8, spawnMass: 0.3, puff: 0.3, gas: 5, spread: 0.13 },
   // c = 8 puts the horizon at 2M / c^2 = 0.031, big enough to see, inside the roughly 0.05 the cluster's closest stars get to
   // the camera starts low beside the orbit plane, so the drawn disk crosses in front of the shadow
-  { name: 'Black hole vs cluster', dt: 0.002, eps: 0.01, n: 1000, nMax: 5000, camera: 3.5, dot: 6, spawnMass: 0.3, lightSpeed: 8, tilt: 6 },
-  { name: 'Disk galaxy', dt: 0.002, eps: 0.01, n: 2000, nMax: 10000, camera: 2.7, dot: 6, spawnMass: 0.1 },
+  { name: 'Black hole vs cluster', dt: 0.002, eps: 0.01, n: 1000, nMax: 5000, camera: 3.5, dot: 6, spawnMass: 0.3, lightSpeed: 8, tilt: 6, puff: 0.08, gas: 0.6, shine: 0.4, spread: 0.03 },
+  { name: 'Disk galaxy', dt: 0.002, eps: 0.01, n: 2000, nMax: 10000, camera: 2.7, dot: 6, spawnMass: 0.1, puff: 0.2, gas: 5, spread: 0.08 },
 ];
 
 // the scene that loads first, and the tree accuracy the page starts with
@@ -36,8 +43,9 @@ export const TOUCH = matchMedia('(pointer: coarse)').matches;
 
 // which looks are on when the page opens, glow starts off on phones since it costs gpu time
 // trails start off because they smear the whole picture while the camera turns
+// gas also brings the made up stars around each body, it's drawn small so phones can afford it
 // lensing only shows up on scenes with a black hole
-export const START_EFFECTS = { glow: !TOUCH, trails: false, speedColors: true, lensing: true };
+export const START_EFFECTS = { glow: !TOUCH, gas: true, trails: false, speedColors: true, lensing: true };
 
 // starting body count for a scene, halved on touch devices since phones have far less to spend on physics
 export function defaultN(preset: number) {

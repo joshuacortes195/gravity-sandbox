@@ -6,6 +6,11 @@ A gravity N-body simulation that runs in the browser. The physics is written in 
 
 The physics core has brute force gravity with softening, a Barnes-Hut octree for large scenes, a leapfrog integrator, and energy and momentum checks, with 44 tests. The browser build uses SIMD and splits the tree walk across threads when the page allows it. In the browser you can pick one of five scenes, change the speed, the tree accuracy and the number of stars, click to drop in a new body, and watch a live energy drift readout.
 
+![Two galaxies mid collision, tidal tails of stars streaming off both of them](docs/images/collision.jpg)
+
+| ![The solar system scene, planets lit by the sun with their orbits drawn behind them](docs/images/solar.jpg) | ![The black hole close up, its gas disk bent over the shadow](docs/images/black-hole.jpg) |
+| --- | --- |
+
 How it was built, what I measured and what went wrong along the way is in [docs/write-up.md](docs/write-up.md).
 
 ## Numbers so far
@@ -47,7 +52,8 @@ Each scene's timestep and softening were picked by running it natively and watch
 - Lets you click anywhere to drop in a new body on a circular orbit
 - Shows a live energy drift readout so you can see how accurate the simulation is while it runs
 - Draws the black hole the way a camera near it would see it, by tracing the light near it through the hole's gravity: a black shadow, a photon ring at its edge, and the stars behind it bent into arcs. A glowing gas disk is drawn around it too, and you see it from the side so it crosses in front of the shadow. The disk is only a picture, it has no mass and the sim never sees it. Only the drawing uses relativity, the gravity is still Newton's
-- Colors each star by its speed (slow orange, typical white, fast blue), with an optional glow, motion trails and faint background stars. Each look can be switched off in the panel, and glow starts off on phones
+- Colors each star by its speed (slow orange, typical white, fast blue), with an optional glow and motion trails. Around each star the page draws faint gas and eight made up companion stars, so a galaxy of 1000 bodies looks like a galaxy and not like 1000 dots. They have no mass, the body count never includes them, and the "gas and extra stars" switch takes them away. Glow starts off on phones
+- Draws the solar system and the figure-eight as planets and suns, lit from the right side, with their orbits behind them, under a Milky Way sky. That's only drawing too, and the planets are far bigger than they should be so you can see them
 
 The full plan is in [docs/plan.md](docs/plan.md). My notes on the physics are in [docs/physics-notes.md](docs/physics-notes.md).
 

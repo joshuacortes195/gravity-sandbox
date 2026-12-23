@@ -12,6 +12,7 @@ import type { Sim } from './wasm/sim';
 import { Panel, type Actions } from './Panel';
 import { PRESETS, START_EFFECTS, START_PRESET, START_THETA, TOUCH, defaultN } from './presets';
 import { setReadout } from './store';
+import { GasPass, NOISE, Orbits, buildSky } from './looks';
 import blackholeFrag from './blackhole.frag?raw';
 // the interaction kit, press feel and sliders for the panel
 import { installInteractions } from './ui';
@@ -103,6 +104,10 @@ renderer.domElement.addEventListener('webglcontextlost', (e) => {
 });
 renderer.domElement.addEventListener('webglcontextrestored', () => status.remove());
 
+// film style curve at the very end: a crowd of stars rolls off toward white instead of clipping into a flat blob
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 1.25;
+
 const scene = new THREE.Scene();
 const camera = new THREE.PerspectiveCamera(50, window.innerWidth / window.innerHeight, 0.01, 200);
 camera.up.set(0, 0, 1);
@@ -113,8 +118,21 @@ const controls = new OrbitControls(camera, renderer.domElement);
 controls.enableDamping = true;
 controls.maxDistance = 60;
 
-// one point per body, the shader builds each position from the three separate x, y, z arrays
-const geometry = new THREE.BufferGeometry();
+// one instance per body, the shader builds each position from the three separate x, y, z arrays.
+// each instance is a few points: the first is the body itself, the rest are faint made up stars around it that only fill
+// out the picture, the way one body in a galaxy sim stands for a whole crowd of stars
+const CROWD = 9;
+const geometry = new THREE.InstancedBufferGeometry();
+geometry.setAttribute('position', new THREE.BufferAttribute(new Float32Array(CROWD * 3), 3));
+// the gas puffs read the same arrays, one point per body
+const puffGeometry = new THREE.InstancedBufferGeometry();
+puffGeometry.setAttribute('position', new THREE.BufferAttribute(new Float32Array(3), 3));
+
+// one color per body for the scenes drawn as suns and planets, in body order: the sun, then the planets. bodies past the
+// end of the list start over from the front
+const BODY_COLORS = ['#ffd9a0', '#c9b29b', '#e8c27a', '#5b9bd8', '#d9704a', '#d8b48a', '#8fd0d8', '#7f8fe0', '#c8a0d8', '#a0d8a8', '#e0a0a0', '#d0d0d0'].map((c) => new THREE.Color(c));
+const COLORS = BODY_COLORS.length;
+const STAR_COLORS = ['#ffb067', '#8fb8ff', '#ff7f8a'].map((c) => new THREE.Color(c));
 const material = new THREE.ShaderMaterial({
   uniforms: {
     size: { value: 1 },
@@ -127,6 +145,17 @@ const material = new THREE.ShaderMaterial({
     heavyTint: { value: 1 },
     // bodies this heavy or heavier are not drawn, so a black hole shows as its shadow and not a glowing dot
     hideMass: { value: Infinity },
+    // how far the made up stars sit from their body, 0 draws none
+    spread: { value: 0 },
+    // 1 draws lit planets and suns, for scenes with a handful of bodies
+    few: { value: 0 },
+    bodyColors: { value: BODY_COLORS },
+    // 1 when no body is the sun, then every one of them shines
+    allSuns: { value: 0 },
+    sunAt: { value: new THREE.Vector3() },
+    seconds: { value: 0 },
+    // dims every star, for scenes that pack a thousand of them into a small spot
+    shine: { value: 1 },
     color: { value: new THREE.Color(0.55, 0.7, 1.0) },
     slowColor: { value: new THREE.Color(1.0, 0.45, 0.2) },
     midColor: { value: new THREE.Color(1.0, 0.92, 0.82) },
@@ -145,31 +174,58 @@ const material = new THREE.ShaderMaterial({
     uniform float total;
     uniform float typicalSpeed;
     uniform float hideMass;
+    uniform float spread;
+    uniform float few;
+    uniform float allSuns;
+    uniform vec3 sunAt;
+    uniform float shine;
+    uniform vec3 bodyColors[${COLORS}];
     varying float heavy;
     varying float fast;
     varying float bright;
+    varying float sun;
+    varying vec3 own;
+    varying vec3 toSun;
+    // three steady random numbers for a star, from its place in the list
+    vec3 pick3(float i) {
+      vec3 p = fract(vec3(i) * vec3(0.1031, 0.1030, 0.0973));
+      p += dot(p, p.yzx + 33.33);
+      return fract((p.xxy + p.yzz) * p.zyx);
+    }
     void main() {
-      // every star gets its own steady brightness from its place in the list, some a little dimmer and some a little brighter,
-      // so a crowd of them has depth and does not read as a sheet of identical dots
-      float pick = fract(sin(float(gl_VertexID) * 12.9898) * 43758.5453);
-      bright = 0.9 + 0.7 * pick * pick;
+      vec3 pick = pick3(float(gl_InstanceID * ${CROWD} + gl_VertexID) + 1.0);
+      bool extra = gl_VertexID > 0;
       // a hidden body goes outside the view with no size, so nothing of it gets drawn
-      if (m >= hideMass) {
+      if (m >= hideMass || (extra && (spread == 0.0 || m > 0.02 * total))) {
         gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
         gl_PointSize = 0.0;
         return;
       }
-      vec4 mv = modelViewMatrix * vec4(px, py, pz, 1.0);
+      vec3 at = vec3(px, py, pz);
+      // the made up stars sit in a flattened cloud around their body, most of them close to it
+      if (extra) at += (pick - 0.5) * vec3(2.0, 2.0, 0.7) * spread * (0.3 + 1.4 * fract(pick.x * 57.0));
+      vec4 mv = modelViewMatrix * vec4(at, 1.0);
       gl_Position = projectionMatrix * mv;
+      // every star gets its own steady brightness, most of them faint and a few bright, like a real crowd of stars
+      bright = extra ? 0.1 + 0.3 * pick.y * pick.y : 0.6 + 1.7 * pow(pick.z, 5.0);
       // share of the total mass, cube rooted so a sun and a planet both stay visible
       heavy = pow(m / total, 1.0 / 3.0);
       // how fast this star goes next to a typical one, 0 at half speed or slower, 0.5 at typical, 1 at double or faster
       // the floor keeps log2 away from 0 for a body dropped in at rest
       float speed = max(length(vec3(vx, vy, vz)), 1e-6);
       fast = clamp(0.5 + 0.5 * log2(speed / typicalSpeed), 0.0, 1.0);
+      // the small scenes: which bodies shine by themselves, their colors, and which way the sun is for the ones that don't
+      sun = max(allSuns, step(0.8, heavy));
+      own = bodyColors[gl_InstanceID % ${COLORS}];
+      toSun = normalize((viewMatrix * vec4(sunAt, 1.0)).xyz - mv.xyz + vec3(0.0, 0.0, 1e-4));
       // heavier bodies draw bigger, farther ones smaller. the dot is a soft glow that fades toward its edge,
-      // so it is drawn wider than the hard dot it replaced and never under three pixels
-      gl_PointSize = max(3.0, 1.7 * size * (1.0 + 8.0 * heavy) / -mv.z);
+      // so it is drawn wider than the hard dot it replaced
+      float across = 1.7 * size * (1.0 + 8.0 * heavy) / -mv.z;
+      if (few > 0.5) across *= sun > 0.5 ? (allSuns > 0.5 ? 2.2 : 1.7) : 2.6;
+      else across *= extra ? 0.5 : 0.75 + 0.6 * pow(pick.z, 5.0);
+      gl_PointSize = max(extra ? 2.0 : 3.0, across);
+      // a star too small to draw gets dimmer instead, so zooming out doesn't pile light up into a white blob
+      bright *= few > 0.5 ? 1.0 : min(1.0, across * across / (gl_PointSize * gl_PointSize) + 0.15) * (heavy > 0.3 ? 1.0 : shine);
     }
   `,
   fragmentShader: /* glsl */ `
@@ -180,57 +236,144 @@ const material = new THREE.ShaderMaterial({
     uniform vec3 heavyColor;
     uniform float speedColors;
     uniform float heavyTint;
+    uniform float few;
+    uniform float seconds;
     varying float heavy;
     varying float fast;
     varying float bright;
+    varying float sun;
+    varying vec3 own;
+    varying vec3 toSun;
+    ${NOISE}
+    // a sun: a bright ball with a slowly boiling surface, darker toward its edge, and light streaming off it
+    vec4 drawSun(vec2 p) {
+      float d = length(p);
+      const float R = 0.34;
+      vec3 c = own * 0.3 * exp(-6.5 * max(d - R, 0.0) / (1.0 - R)) * (1.0 - smoothstep(0.7, 1.0, d));
+      // rays that differ by direction, so the glow isn't a perfect circle
+      float a = atan(p.y, p.x);
+      c *= 0.75 + 0.6 * bumps(vec3(cos(a) * 3.0, sin(a) * 3.0, seconds * 0.15));
+      float ball = 1.0 - smoothstep(R - 0.02, R + 0.01, d);
+      if (ball > 0.0) {
+        vec3 n = vec3(p / R, sqrt(max(0.0, 1.0 - d * d / (R * R))));
+        float boil = fbm(n * 5.0 + vec3(0.0, 0.0, seconds * 0.12));
+        c = mix(c, own * own * (0.3 + 2.4 * boil * boil + 0.6 * boil) * (0.45 + 0.75 * n.z), ball);
+      }
+      return vec4(c, ball);
+    }
+    // a planet: a ball lit from the sun's side, with bands or blotches and a thin bright rim of air
+    vec4 drawPlanet(vec2 p) {
+      float d = length(p);
+      const float R = 0.72;
+      vec3 air = own * 0.25 * exp(-14.0 * max(d - R, 0.0)) * (1.0 - smoothstep(0.85, 1.0, d));
+      vec3 n = vec3(p / R, sqrt(max(0.0, 1.0 - d * d / (R * R))));
+      float day = smoothstep(-0.12, 0.9, dot(normalize(n), toSun));
+      float seed = own.r * 40.0 + own.b * 17.0;
+      float marks = fbm(vec3(n.x * 1.5 + seconds * 0.05, n.y * 6.0, n.z * 1.5) + seed);
+      vec3 ground = own * (0.45 + 1.1 * marks) * (0.05 + 1.05 * day) + own * pow(1.0 - n.z, 3.0) * day * 0.7;
+      float ball = 1.0 - smoothstep(R - 0.05, R + 0.03, d);
+      return vec4(mix(air * (0.2 + day), ground, ball), ball);
+    }
     void main() {
-      // a star of light: a tight bright core with a faint halo around it, fading smoothly to nothing at the edge of the dot
-      float d = 2.0 * length(gl_PointCoord - 0.5);
+      vec2 p = vec2(2.0, -2.0) * (gl_PointCoord - 0.5);
+      float d = length(p);
       if (d >= 1.0) discard;
-      float a = bright * (exp(-d * d * 9.0) + 0.22 * exp(-d * d * 2.2)) * (1.0 - d * d);
-      // slow stars orange, typical ones white, fast ones blue
-      vec3 bySpeed = fast < 0.5 ? mix(slowColor, midColor, fast * 2.0) : mix(midColor, fastColor, fast * 2.0 - 1.0);
-      vec3 star = mix(color, bySpeed, speedColors);
-      // heavy bodies warm white either way
-      gl_FragColor = vec4(mix(star, heavyColor, clamp(heavy * 2.0, 0.0, 1.0) * heavyTint) * a, 1.0);
+      gl_FragDepth = gl_FragCoord.z;
+      if (few > 0.5) {
+        gl_FragColor = sun > 0.5 ? drawSun(p) : drawPlanet(p);
+        // the glow round a ball doesn't hide what's behind it, only the ball does
+        if (gl_FragColor.a < 0.5) gl_FragDepth = 1.0;
+      } else {
+        // a star of light: a tight bright core with a faint halo around it, fading smoothly to nothing at the edge of the dot
+        float a = bright * (exp(-d * d * 9.0) + 0.22 * exp(-d * d * 2.2)) * (1.0 - d * d);
+        // slow stars orange, typical ones white, fast ones blue
+        vec3 bySpeed = fast < 0.5 ? mix(slowColor, midColor, fast * 2.0) : mix(midColor, fastColor, fast * 2.0 - 1.0);
+        vec3 star = mix(color, bySpeed, speedColors);
+        // heavy bodies warm white either way
+        gl_FragColor = vec4(mix(star, heavyColor, clamp(heavy * 2.0, 0.0, 1.0) * heavyTint) * a, 0.0);
+      }
       // turns the color into the screen's color space, so it looks the same with the effects on or off
       #include <colorspace_fragment>
     }
   `,
-  // overlapping stars add up and glow
-  blending: THREE.AdditiveBlending,
+  // overlapping stars add up and glow, their alpha is 0 so nothing behind them gets covered. suns and planets are solid
+  blending: THREE.CustomBlending,
+  blendSrc: THREE.OneFactor,
+  blendDst: THREE.OneMinusSrcAlphaFactor,
+  transparent: true,
   depthWrite: false,
 });
 const points = new THREE.Points(geometry, material);
 
 // three.js cannot size up three separate arrays, so skip the on screen check and always draw
 points.frustumCulled = false;
+// after the orbit trails, so a trail ends behind its planet
+points.renderOrder = 1;
 scene.add(points);
 
-// faint background stars, only for looks, they are not part of the sim and pull on nothing
-const SKY_STARS = 2500;
-const skyPositions = new Float32Array(SKY_STARS * 3);
-for (let i = 0; i < SKY_STARS; i++) {
-  // a random direction, spread evenly over a big sphere
-  const z = Math.random() * 2 - 1;
-  const angle = Math.random() * Math.PI * 2;
-  const r = Math.sqrt(1 - z * z);
-  skyPositions.set([100 * r * Math.cos(angle), 100 * r * Math.sin(angle), 100 * z], i * 3);
-}
-const skyGeometry = new THREE.BufferGeometry();
-skyGeometry.setAttribute('position', new THREE.BufferAttribute(skyPositions, 3));
-// most background stars are faint and a few stand out, some a touch warm and some a touch blue, like a real night sky
-const skyColors = new Float32Array(SKY_STARS * 3);
-for (let i = 0; i < SKY_STARS; i++) {
-  const level = 0.06 + 0.2 * Math.random() ** 3;
-  const warm = Math.random();
-  skyColors.set([level * (0.85 + 0.3 * warm), level, level * (1.15 - 0.3 * warm)], i * 3);
-}
-skyGeometry.setAttribute('color', new THREE.BufferAttribute(skyColors, 3));
-// all of them dim enough to stay under the glow threshold (at most about 0.26 against 0.3), a fixed size so zooming does not change them
-const skyMaterial = new THREE.PointsMaterial({ vertexColors: true, size: pixelRatio(), sizeAttenuation: false, depthWrite: false });
-const sky = new THREE.Points(skyGeometry, skyMaterial);
+// the gas puffs, one per body, drawn by their own pass (see GasPass in looks.ts)
+const puffs = new THREE.Points(
+  puffGeometry,
+  new THREE.ShaderMaterial({
+    // the scene settings are shared with the stars, so both always agree
+    uniforms: { ...material.uniforms, puff: { value: 0 }, dim: { value: 0 }, height: { value: 1 }, most: { value: 220 } },
+    vertexShader: /* glsl */ `
+      attribute float px;
+      attribute float py;
+      attribute float pz;
+      attribute float vx;
+      attribute float vy;
+      attribute float vz;
+      attribute float m;
+      uniform float total;
+      uniform float typicalSpeed;
+      uniform float hideMass;
+      uniform float puff;
+      uniform float dim;
+      uniform float height;
+      uniform float most;
+      uniform float speedColors;
+      varying vec3 tint;
+      void main() {
+        vec4 mv = modelViewMatrix * vec4(px, py, pz, 1.0);
+        gl_Position = projectionMatrix * mv;
+        float pick = fract(sin(float(gl_InstanceID) * 12.9898) * 43758.5453);
+        // a galaxy's heavy middle gets a wide warm bulge, a hidden black hole gets nothing
+        bool middle = m > 0.02 * total;
+        if (m >= hideMass) gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+        // as wide on screen as a cloud of that size would be at that distance
+        gl_PointSize = min(puff * (middle ? 2.2 : 0.7 + 0.8 * pick) * height * projectionMatrix[1][1] / -mv.z, most);
+        float speed = max(length(vec3(vx, vy, vz)), 1e-6);
+        float fast = clamp(0.5 + 0.5 * log2(speed / typicalSpeed), 0.0, 1.0);
+        // slow gas dusty rose, fast gas blue. about one in fifteen is a small pink cloud where new stars light up the gas
+        tint = mix(vec3(0.2, 0.32, 0.75), mix(vec3(0.75, 0.3, 0.2), vec3(0.22, 0.42, 1.0), fast), speedColors) * dim;
+        if (middle) tint = vec3(1.0, 0.72, 0.42) * 0.1;
+        else if (fract(pick * 91.7) > 0.935) {
+          tint = vec3(1.0, 0.22, 0.42) * dim * 5.0;
+          gl_PointSize *= 0.3;
+        }
+      }
+    `,
+    fragmentShader: /* glsl */ `
+      varying vec3 tint;
+      void main() {
+        float d = 2.0 * length(gl_PointCoord - 0.5);
+        if (d >= 1.0) discard;
+        gl_FragColor = vec4(tint * exp(-4.0 * d * d) * (1.0 - d * d), 1.0);
+      }
+    `,
+    blending: THREE.AdditiveBlending,
+    depthTest: false,
+    depthWrite: false,
+  }),
+);
+puffs.frustumCulled = false;
+
+// the night sky behind everything, and the trails behind planets
+const sky = buildSky(renderer, pixelRatio());
 scene.add(sky);
+const orbits = new Orbits();
+scene.add(orbits.group);
 
 // the drawn gas disk, its outer edge in M and its hottest ring in kelvin, the same look as event-horizon's cinematic mode
 const DISK_OUTER = 20;
@@ -246,6 +389,7 @@ const lens = new ShaderPass({
     tanHalf: { value: new THREE.Vector2() },
     viewProj: { value: new THREE.Matrix4() },
     bTrace: { value: 0 },
+    smooth4: { value: true },
     outer: { value: DISK_OUTER },
     peak: { value: DISK_PEAK },
     time: { value: 0 },
@@ -268,33 +412,46 @@ composer.addPass(new RenderPass(scene, camera));
 const trails = new AfterimagePass(TRAIL_KEEP_PER_60TH);
 trails.enabled = START_EFFECTS.trails;
 composer.addPass(trails);
+// the gas goes in before the black hole, so its light gets bent too
+const gas = new GasPass(puffs, camera);
+// whether the panel has the gas on. scenes drawn as planets have none, whatever the switch says
+let wantGas = START_EFFECTS.gas;
+composer.addPass(gas);
 composer.addPass(lens);
 // strength, how far it spreads, and how bright a spot has to be before it glows
 // a wider, slightly gentler glow than a tight one, so bright stars get a soft halo and not a hard bright blob
 const glow = new UnrealBloomPass(new THREE.Vector2(window.innerWidth, window.innerHeight), 0.7, 0.42, 0.3);
 glow.enabled = START_EFFECTS.glow;
 composer.addPass(glow);
-composer.addPass(new OutputPass());
+// the last pass turns light into screen colors. a pinch of noise under one step of brightness goes in with it, which hides
+// the rings you'd otherwise see in a glow this dark
+const output = new OutputPass();
+output.material.fragmentShader = output.material.fragmentShader.replace(
+  /}\s*$/,
+  'gl_FragColor.rgb += (fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715)))) - 0.5) / 255.0; }',
+);
+composer.addPass(output);
 
 // set when the trails should start clean, so old streaks from before a switch or a new scene do not show up
 let trailsFresh = true;
 
 // points the three attributes straight at the x, y, z arrays inside wasm memory, no copy
-// has to run again whenever the body count changes, since the arrays may have moved
-function attachViews() {
+// has to run again whenever the body count changes, since the arrays may have moved. fresh is true for a new scene
+function attachViews(fresh: boolean) {
   // frees the gpu copies of the old arrays before swapping in new ones
   geometry.dispose();
+  puffGeometry.dispose();
   const n = sim._body_count();
   const buffer = sim.HEAPF32.buffer;
-  geometry.setAttribute('px', new THREE.BufferAttribute(new Float32Array(buffer, sim._pos_x(), n), 1));
-  geometry.setAttribute('py', new THREE.BufferAttribute(new Float32Array(buffer, sim._pos_y(), n), 1));
-  geometry.setAttribute('pz', new THREE.BufferAttribute(new Float32Array(buffer, sim._pos_z(), n), 1));
-  geometry.setAttribute('vx', new THREE.BufferAttribute(new Float32Array(buffer, sim._vel_x(), n), 1));
-  geometry.setAttribute('vy', new THREE.BufferAttribute(new Float32Array(buffer, sim._vel_y(), n), 1));
-  geometry.setAttribute('vz', new THREE.BufferAttribute(new Float32Array(buffer, sim._vel_z(), n), 1));
   const masses = new Float32Array(buffer, sim._mass(), n);
-  geometry.setAttribute('m', new THREE.BufferAttribute(masses, 1));
-  geometry.setDrawRange(0, n);
+  const arrays = { px: sim._pos_x(), py: sim._pos_y(), pz: sim._pos_z(), vx: sim._vel_x(), vy: sim._vel_y(), vz: sim._vel_z(), m: sim._mass() };
+  // the stars and the gas share each array, so it only goes to the gpu once
+  for (const [name, at] of Object.entries(arrays)) {
+    const attribute = new THREE.InstancedBufferAttribute(new Float32Array(buffer, at, n), 1);
+    geometry.setAttribute(name, attribute);
+    puffGeometry.setAttribute(name, attribute);
+  }
+  geometry.instanceCount = puffGeometry.instanceCount = n;
 
   // total mass, for sizing dots and for the speed of spawned bodies
   material.uniforms.total.value = masses.reduce((a, b) => a + b, 0);
@@ -307,6 +464,34 @@ function attachViews() {
     heaviest = Math.max(heaviest, m);
   }
   material.uniforms.heavyTint.value = heaviest > lightest * 1.001 ? 1 : 0;
+
+  // scenes with a fixed cast get drawn as suns and planets with trails, the ones made of thousands as stars and gas.
+  // whether they're all suns is settled when the scene loads, a body dropped in later doesn't change what the others are
+  const few = preset.n === null;
+  const suns = few && (fresh ? heaviest <= lightest * 1.001 : material.uniforms.allSuns.value === 1);
+  material.uniforms.few.value = few ? 1 : 0;
+  // planets hide each other and the sun hides a planet behind it, stars never do
+  material.depthWrite = few;
+  material.uniforms.shine.value = preset.shine ?? 1;
+  material.uniforms.allSuns.value = suns ? 1 : 0;
+  const colors = BODY_COLORS.map((c, i) => (suns ? STAR_COLORS[i % STAR_COLORS.length] : c));
+  material.uniforms.bodyColors.value = colors;
+  orbits.setBodies(few ? Array.from({ length: n }, (_, i) => colors[i % COLORS]) : [], fresh);
+  puffs.material.uniforms.puff.value = few ? 0 : (preset.puff ?? 0);
+  // the biggest a puff may get, smaller when there are more of them, so zooming into 10,000 stars can't bury the gpu in
+  // see through pixels
+  puffs.material.uniforms.most.value = Math.min(220, Math.sqrt(25e6 / n));
+  // more bodies, less light from each, so the slider changes the detail and not the brightness
+  puffs.material.uniforms.dim.value = few ? 0 : (preset.gas ?? 0) / n;
+  // a gentler glow round planets, so it doesn't swallow the ones close to the sun
+  glow.strength = few ? 0.35 : 0.5;
+  crowd();
+}
+
+// the made up stars go with the gas switch, off means only the real bodies are drawn
+function crowd() {
+  gas.enabled = wantGas && !material.uniforms.few.value;
+  material.uniforms.spread.value = gas.enabled ? (preset.spread ?? 0) : 0;
 }
 
 // the root mean square speed of every body, the white point for the speed colors
@@ -350,9 +535,11 @@ function updateLens() {
   const t = Math.tan(THREE.MathUtils.degToRad(camera.fov) / 2);
   u.tanHalf.value.set(t * camera.aspect, t);
   u.viewProj.value.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
-  // the bend formula leaves out a 15 pi M^2 / 4b^2 term, so it's only used where that's under half a pixel
+  // the bend formula leaves out a 128 M^3 / 3b^3 term, so it's only used where that's under half a pixel
   const pixel = (2 * t) / renderer.domElement.height;
-  u.bTrace.value = Math.max(Math.sqrt((15 * Math.PI) / 4 / (pixel / 2)), DISK_OUTER + 5);
+  u.bTrace.value = Math.max(Math.cbrt(128 / 3 / (pixel / 2)), DISK_OUTER + 5);
+  // four rays per pixel only while the ring is small on screen. up close its detail is wider than a pixel anyway
+  u.smooth4.value = (DISK_OUTER * m) / camera.position.distanceTo(hole) / pixel < 130;
   // the gas turns with sim time, so it holds still while paused. one sim time unit is c / M in units of M
   u.time.value = (simTime * c) / m;
 }
@@ -388,7 +575,7 @@ function resetBaseline() {
 function load(which: number, n: number) {
   preset = PRESETS[which];
   sim._load_scene(which, n, 1, preset.eps, theta);
-  attachViews();
+  attachViews(true);
   material.uniforms.typicalSpeed.value = typicalSpeed();
   material.uniforms.size.value = preset.dot * pixelRatio();
   // tall narrow screens see less side to side, so the camera backs off until the scene fits across
@@ -409,6 +596,10 @@ const actions: Actions = {
   setSpeed: (s) => (speed = s),
   setTheta: (t) => (theta = t),
   setGlow: (on) => (glow.enabled = on),
+  setGas: (on) => {
+    wantGas = on;
+    crowd();
+  },
   setLensing: (on) => (lensing = on),
   setTrails: (on) => {
     trails.enabled = on;
@@ -434,7 +625,6 @@ window.addEventListener('resize', () => {
   composer.setPixelRatio(pixelRatio());
   composer.setSize(window.innerWidth, window.innerHeight);
   material.uniforms.size.value = preset.dot * pixelRatio();
-  skyMaterial.size = pixelRatio();
 });
 
 // a click or tap that did not turn into a drag drops a body where the pointer meets the flat z = 0 plane
@@ -480,7 +670,7 @@ renderer.domElement.addEventListener('pointerup', (e) => {
   sim._spawn(hit.x, hit.y, 0, vx, vy, 0, preset.spawnMass, preset.eps, theta);
 
   // the arrays may have moved and the energy jumped, so new views and a new baseline
-  attachViews();
+  attachViews(false);
   resetBaseline();
 });
 
@@ -509,9 +699,12 @@ function frame(now: number) {
   if (steps > 0) {
     const t0 = performance.now();
     let done = 0;
+    const few = material.uniforms.few.value === 1;
+    const [x, y, z] = ['px', 'py', 'pz'].map((name) => geometry.getAttribute(name).array as Float32Array);
     while (done < steps && performance.now() - t0 < PHYSICS_BUDGET_MS) {
       sim._advance(1, preset.dt, preset.eps, theta);
       done++;
+      if (few) orbits.mark(simTime + done * preset.dt, preset.trailEvery ?? 0.02, x, y, z);
     }
     if (done < steps) backlog = 0;
     physicsMs += performance.now() - t0;
@@ -545,10 +738,17 @@ function frame(now: number) {
   controls.update();
   // the background stars ride along with the camera so they always look infinitely far away
   sky.position.copy(camera.position);
+  material.uniforms.seconds.value = now / 1000;
+  puffs.material.uniforms.height.value = renderer.domElement.height / 4;
+  // the small scenes: where the sun is, for the light on the planets, and the trails
+  if (material.uniforms.few.value) {
+    const [x, y, z] = ['px', 'py', 'pz'].map((name) => geometry.getAttribute(name).array as Float32Array);
+    material.uniforms.sunAt.value.set(x[0], y[0], z[0]);
+    orbits.draw(x, y, z);
+  }
   updateLens();
-  // straight to the screen when every effect is off, through the effects otherwise
-  if (glow.enabled || trails.enabled || lens.enabled) composer.render();
-  else renderer.render(scene, camera);
+  // always through the composer, even with every effect off, since its last pass does the film curve
+  composer.render();
 
   // sends fresh numbers to the panel twice a second
   frames++;

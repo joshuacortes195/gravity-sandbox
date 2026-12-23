@@ -10,6 +10,7 @@ export interface Actions {
   setSpeed(speed: number): void;
   setTheta(theta: number): void;
   setGlow(on: boolean): void;
+  setGas(on: boolean): void;
   setLensing(on: boolean): void;
   setTrails(on: boolean): void;
   setSpeedColors(on: boolean): void;
@@ -18,6 +19,7 @@ export interface Actions {
 // the looks the panel can switch on and off, with the label each one shows
 const EFFECTS = [
   { key: 'glow', label: 'glow' },
+  { key: 'gas', label: 'gas and extra stars' },
   { key: 'trails', label: 'trails' },
   { key: 'speedColors', label: 'color by speed' },
   { key: 'lensing', label: 'black hole lensing and disk' },
@@ -74,6 +76,7 @@ export function Panel({ actions }: { actions: Actions }) {
     const on = !effects[key];
     setEffects({ ...effects, [key]: on });
     if (key === 'glow') actions.setGlow(on);
+    else if (key === 'gas') actions.setGas(on);
     else if (key === 'lensing') actions.setLensing(on);
     else if (key === 'trails') actions.setTrails(on);
     else actions.setSpeedColors(on);
@@ -202,8 +205,8 @@ export function Panel({ actions }: { actions: Actions }) {
 
             {/* switches for the looks, none of them touch the physics */}
             <div className="effects">
-              {/* lensing only means something on a scene with a black hole */}
-              {EFFECTS.filter((e) => e.key !== 'lensing' || p.lightSpeed !== undefined).map((e) => (
+              {/* lensing only means something on a scene with a black hole, and gas only where there are thousands of stars */}
+              {EFFECTS.filter((e) => (e.key !== 'lensing' || p.lightSpeed !== undefined) && (e.key !== 'gas' || p.n !== null)).map((e) => (
                 <label key={e.key}>
                   <input type="checkbox" checked={effects[e.key]} onChange={() => toggleEffect(e.key)} />
                   {e.label}
