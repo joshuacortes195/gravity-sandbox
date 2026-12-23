@@ -61,6 +61,18 @@
       .readouts { display: grid; grid-template-columns: auto 1fr; gap: 0 8px; margin: 0; }
       .readouts dd { margin: 0; text-align: right; color: #cde; }
       .hint { margin: 0; color: #8a9bb0; }
+      /* styling for the what to look for line, bottom middle of the space beside the panel, and clicks pass through it */
+      .look {
+        position: fixed; bottom: 24px; left: calc(50% + 124px); transform: translateX(-50%);
+        box-sizing: border-box; width: max-content; max-width: calc(100vw - 280px); margin: 0; padding: 8px 12px; border-radius: 8px;
+        background: rgba(10, 14, 22, 0.8); font: 13px/1.5 ui-monospace, Menlo, monospace; color: #cde;
+        text-align: center; text-wrap: balance; pointer-events: none;
+      }
+      /* on narrow screens it uses the full width, and steps aside while the panel is open so it never covers a control */
+      @media (max-width: 640px) {
+        .look { left: 50%; max-width: calc(100vw - 32px); }
+        .panel[data-open='true'] + .look { display: none; }
+      }
       /* bigger checkboxes on touch screens, so a finger can hit them */
       @media (pointer: coarse) {
         .panel .effects input { width: 20px; height: 20px; }

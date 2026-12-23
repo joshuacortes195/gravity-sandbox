@@ -2,6 +2,7 @@
 // dt and eps were picked with tools/preset_check, numbers in results/presets.md
 export interface Preset {
   name: string;
+  look: string; // one plain line on what to watch for, shown along the bottom of the page
   dt: number; // the one fixed timestep
   eps: number; // softening length
   n: number | null; // default body count for the slider, null for scenes with a fixed cast
@@ -24,14 +25,14 @@ export interface Preset {
 }
 
 export const PRESETS: Preset[] = [
-  { name: 'Solar system', dt: 0.01, eps: 0.001, n: null, nMax: 0, camera: 7, dot: 40, spawnMass: 0.001, trailEvery: 0.03 },
-  { name: 'Figure-eight', dt: 0.005, eps: 0, n: null, nMax: 0, camera: 3, dot: 15, spawnMass: 0.3, trailEvery: 0.02 },
+  { name: 'Solar system', look: 'the closer a planet is to the sun, the faster it goes around', dt: 0.01, eps: 0.001, n: null, nMax: 0, camera: 7, dot: 40, spawnMass: 0.001, trailEvery: 0.03 },
+  { name: 'Figure-eight', look: 'three equal stars chase each other along one path, held there only by their own gravity', dt: 0.005, eps: 0, n: null, nMax: 0, camera: 3, dot: 15, spawnMass: 0.3, trailEvery: 0.02 },
   // n here is stars per galaxy, so the scene has twice that plus the two centers
-  { name: 'Galaxy collision', dt: 0.002, eps: 0.05, n: 1000, nMax: 5000, camera: 6, dot: 8, spawnMass: 0.3, puff: 0.3, gas: 5, spread: 0.13 },
+  { name: 'Galaxy collision', look: "the long tails are stars pulled loose by the other galaxy's gravity", dt: 0.002, eps: 0.05, n: 1000, nMax: 5000, camera: 6, dot: 8, spawnMass: 0.3, puff: 0.3, gas: 5, spread: 0.13 },
   // c = 8 puts the horizon at 2M / c^2 = 0.031, big enough to see, inside the roughly 0.05 the cluster's closest stars get to
   // the camera starts low beside the orbit plane, so the drawn disk crosses in front of the shadow
-  { name: 'Black hole vs cluster', dt: 0.002, eps: 0.01, n: 1000, nMax: 5000, camera: 3.5, dot: 6, spawnMass: 0.3, lightSpeed: 8, tilt: 6, puff: 0.08, gas: 0.6, shine: 0.4, spread: 0.03 },
-  { name: 'Disk galaxy', dt: 0.002, eps: 0.01, n: 2000, nMax: 10000, camera: 2.7, dot: 6, spawnMass: 0.1, puff: 0.2, gas: 5, spread: 0.08 },
+  { name: 'Black hole vs cluster', look: 'the black hole pulls hardest on the nearest stars, so the round cluster stretches into a stream', dt: 0.002, eps: 0.01, n: 1000, nMax: 5000, camera: 3.5, dot: 6, spawnMass: 0.3, lightSpeed: 8, tilt: 6, puff: 0.08, gas: 0.6, shine: 0.4, spread: 0.03 },
+  { name: 'Disk galaxy', look: 'stars near the middle go around many times while the edge goes around once', dt: 0.002, eps: 0.01, n: 2000, nMax: 10000, camera: 2.7, dot: 6, spawnMass: 0.1, puff: 0.2, gas: 5, spread: 0.08 },
 ];
 
 // the scene that loads first, and the tree accuracy the page starts with

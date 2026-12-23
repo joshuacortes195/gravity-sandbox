@@ -116,8 +116,9 @@ export function Panel({ actions }: { actions: Actions }) {
   }
 
   return (
-    // the panel wipes in from the top when the page loads
-    <div className="panel reveal-mask">
+    <>
+    {/* the panel wipes in from the top when the page loads */}
+    <div className="panel reveal-mask" data-open={open}>
       {/* title, a link to the code and the button that folds the panel away */}
       <header>
         <h1>Gravity Sandbox</h1>
@@ -226,5 +227,10 @@ export function Panel({ actions }: { actions: Actions }) {
         <p className="hint">tap to drop in a body</p>
       ) : null}
     </div>
+    {/* what to look for in the picked scene, along the bottom. taps go straight through it */}
+    <p className="look" aria-live="polite">
+      {p.look}
+    </p>
+    </>
   );
 }
