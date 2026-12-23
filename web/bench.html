@@ -19,7 +19,9 @@
   <body>
     <!-- starts the benchmark on click, it stays off until the run is done -->
     <button id="run" type="button">Run benchmark</button>
-    <pre id="out">press run benchmark to start. the run keeps this tab busy until it finishes.</pre>
+    <!-- one thread against every core, taking turns, takes under a minute -->
+    <button id="compare" type="button">Compare threads</button>
+    <pre id="out">press run benchmark for every build, or compare threads for one thread against all of them. either one keeps this tab busy until it finishes.</pre>
     <script type="module" src="/src/bench.ts"></script>
   </body>
 </html>

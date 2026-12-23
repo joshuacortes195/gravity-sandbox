@@ -76,15 +76,17 @@ function show(status: string) {
   ].join('\n');
 }
 
-// the button that starts a run, it is greyed out until the run is over
+// the buttons that start a run, both are greyed out until the run is over
 const runButton = document.getElementById('run') as HTMLButtonElement;
+const compareButton = document.getElementById('compare') as HTMLButtonElement;
+const lockButtons = (on: boolean) => (runButton.disabled = compareButton.disabled = on);
 
 // one built sim per build, kept between runs so a second run does not start the threads again
 const sims = new Map<string, Sim>();
 
 // runs every build on every scene and prints the table, only when the button is pressed
 async function runBench() {
-  runButton.disabled = true;
+  lockButtons(true);
   rows.length = 0;
   try {
     // thread counts to try on the threaded build: 1, 2, 4, ... up to the core count
@@ -126,9 +128,104 @@ async function runBench() {
       rows,
     };
   } finally {
-    runButton.disabled = false;
+    lockButtons(false);
+  }
+}
+
+// the scenes for one thread against all of them: the disk at the bottom, default and top of its slider, and the scene the page opens on
+const COMPARE = [
+  { label: 'disk 100', which: 4, n: 100 },
+  { label: 'disk 2000', which: 4, n: 2000 },
+  { label: 'disk 10000', which: 4, n: 10000 },
+  { label: 'collision 2x1000', which: 2, n: 1000 },
+];
+const ROUNDS = 12;
+// how long one thread should take per round, the step count is picked from it
+const ROUND_MS = 200;
+
+// the two builds the sim page picks between, one thread with simd and every core, taking turns on the same steps of the same scene
+async function compareThreads() {
+  lockButtons(true);
+  (window as unknown as { compared: unknown }).compared = null;
+  const lines: string[] = [];
+  const raw: unknown[] = [];
+  const say = (status: string) =>
+    (out.textContent = [
+      navigator.userAgent,
+      `cross-origin isolated: ${crossOriginIsolated}, threads: ${navigator.hardwareConcurrency}, theta ${THETA}`,
+      `ms per step, median of ${ROUNDS} rounds taking turns, lowest to highest in brackets`,
+      '',
+      ...lines,
+      '',
+      status,
+    ].join('\n'));
+  try {
+    // without shared memory there is nothing to compare
+    if (!crossOriginIsolated) {
+      say('this page is not cross-origin isolated, so the browser allows no threads here');
+      return;
+    }
+    const one = sims.get('simd') ?? (await createSimd());
+    sims.set('simd', one);
+    const many = sims.get('mt') ?? (await createMt());
+    sims.set('mt', many);
+    many._threads(1);
+    await pause();
+    many._threads(navigator.hardwareConcurrency);
+
+    for (const c of COMPARE) {
+      say(`running ${c.label}...`);
+      await pause();
+      const p = PRESETS[c.which];
+      const start = (sim: Sim) => sim._load_scene(c.which, c.n, 1, p.eps, THETA);
+      const timed = (sim: Sim, steps: number) => {
+        const t0 = performance.now();
+        sim._advance(steps, p.dt, p.eps, THETA);
+        return (performance.now() - t0) / steps;
+      };
+      // warms both up, then sizes a round from the one thread speed
+      let perStep = 1;
+      for (const sim of [many, one]) {
+        start(sim);
+        for (const t0 = performance.now(); performance.now() - t0 < WARMUP_MS; ) perStep = timed(sim, 5);
+        start(sim);
+      }
+      const steps = Math.min(2000, Math.max(5, Math.round(ROUND_MS / perStep)));
+
+      // both do the same steps every round, and who goes first swaps
+      const ones: number[] = [];
+      const manys: number[] = [];
+      for (let r = 0; r < ROUNDS; r++) {
+        if (r % 2) manys.push(timed(many, steps));
+        ones.push(timed(one, steps));
+        if (r % 2 === 0) manys.push(timed(many, steps));
+        await pause();
+      }
+
+      // same scene, same steps, so every position should match to the last bit
+      const n = one._body_count();
+      const bits = (sim: Sim, at: number) => new Int32Array(sim.HEAPF32.buffer, at, n);
+      const same = (['_pos_x', '_pos_y', '_pos_z', '_vel_x', '_vel_y', '_vel_z'] as const).every((k) => {
+        const a = bits(one, one[k]());
+        const b = bits(many, many[k]());
+        return a.every((v, i) => v === b[i]);
+      });
+
+      const cell = (xs: number[]) => `${median(xs).toFixed(3)} (${Math.min(...xs).toFixed(3)} to ${Math.max(...xs).toFixed(3)})`;
+      lines.push(
+        `${c.label.padEnd(17)} ${String(n).padStart(6)} bodies  1 thread ${cell(ones)}  ${navigator.hardwareConcurrency} threads ${cell(manys)}  ${(median(ones) / median(manys)).toFixed(2)}x  ${steps * ROUNDS} steps, results ${same ? 'identical' : 'DIFFERENT'}`,
+      );
+      raw.push({ scene: c.label, bodies: n, steps, ones, manys, same });
+    }
+    many._threads(1);
+    say('done');
+  } finally {
+    // raw numbers for copying into results/
+    (window as unknown as { compared: unknown }).compared = raw;
+    lockButtons(false);
   }
 }
 
 // starts a run on click
 runButton.addEventListener('click', () => void runBench());
+compareButton.addEventListener('click', () => void compareThreads());
