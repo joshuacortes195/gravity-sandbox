@@ -13,7 +13,7 @@ const PHONE = { w: 390, h: 844, touch: true };
 // runs before the page: notes when the entrance comes and goes, when the panel shows, every frame, what the entrance
 // leaves listening, and a fingerprint of every body array that goes to the gpu
 const watch = `
-  window.seen = { on: 0, off: 0, ready: 0, frames: [], listening: 0, prints: [] };
+  window.seen = { on: 0, off: 0, ready: 0, frames: [], listening: 0, timers: 0, prints: [] };
   addEventListener('DOMContentLoaded', () => new MutationObserver(() => {
     const s = window.seen, now = performance.now(), playing = document.body.classList.contains('entering');
     if (playing && !s.on) s.on = now;
@@ -24,8 +24,12 @@ const watch = `
   window.requestAnimationFrame = (f) => ask((t) => { window.seen.frames.push(performance.now()); f(t); });
   for (const [name, by] of [['addEventListener', 1], ['removeEventListener', -1]]) {
     const real = window[name].bind(window);
-    window[name] = (type, f, o) => { if (['pointerdown', 'wheel', 'keydown'].includes(type) && (o === true || o?.capture)) window.seen.listening += by; return real(type, f, o); };
+    window[name] = (type, f, o) => { if (['pointerdown', 'wheel', 'keydown', 'focusin'].includes(type) && (o === true || o?.capture)) window.seen.listening += by; return real(type, f, o); };
   }
+  // the entrance's own time limit is the only 5 second timer on the page
+  const later = setTimeout.bind(window), never = clearTimeout.bind(window), limits = new Set();
+  window.setTimeout = (f, ms, ...a) => { const id = later((...x) => { if (limits.delete(id)) window.seen.timers--; f(...x); }, ms, ...a); if (ms === 5000) { limits.add(id); window.seen.timers++; } return id; };
+  window.clearTimeout = (id) => { if (limits.delete(id)) window.seen.timers--; never(id); };
   for (const name of ['bufferData', 'bufferSubData']) {
     const real = WebGL2RenderingContext.prototype[name];
     WebGL2RenderingContext.prototype[name] = function (...a) {
@@ -192,6 +196,88 @@ async function checks() {
       return t;
     });
   }
+  // the ways out when something goes wrong. after each one the panel is up, the page takes a tap, and nothing is left behind
+  const usable = async (t) => {
+    must(!(await playing(t)) && !(await t.run("document.body.classList.contains('slowing')")), 'stuck in the entrance');
+    must((await t.run('seen.listening')) === 0, 'left a listener behind');
+    must((await t.run('seen.timers')) === 0, 'left the time limit running');
+    must(await t.run("(() => { const c = document.querySelector('canvas'); return c.width === Math.floor(innerWidth * Math.min(devicePixelRatio, 2)); })()"), 'the picture is not back to full sharpness');
+    await until(t, "getComputedStyle(document.querySelector('.panel')).opacity === '1'", 3000);
+    must((await t.run("getComputedStyle(document.querySelector('.panel')).pointerEvents")) === 'auto', 'the panel takes no presses');
+    await mouse(t, 900, 500);
+    await until(t, "document.querySelector('.readouts dd').textContent === '2003'", 8000);
+  };
+  await check('ends early when every frame is slow', async () => {
+    const t = await visit('/', { before: `{ const ask = requestAnimationFrame.bind(window); window.requestAnimationFrame = (f) => ask((n) => { if (!window.fast) for (const t0 = performance.now(); performance.now() - t0 < 90; ); f(n); }); }` });
+    must((await t.run('seen.on')) > 0, 'it never started');
+    await until(t, 'seen.off > 0');
+    const took = await t.run('seen.off - seen.on');
+    must(took < 2600, `took ${took} ms, it should give up before its normal 2800`);
+    console.log(`      gave up after ${took.toFixed(0)} ms`);
+    await t.run('window.fast = true');
+    await usable(t);
+    return t;
+  });
+  await check('the 5 second limit ends it when frames stop coming', async () => {
+    const t = await visit('/', { before: `{ const ask = requestAnimationFrame.bind(window); const held = []; let n = 0;
+      window.requestAnimationFrame = (f) => (++n > 20 && !window.free ? held.push(f) : ask(f)); window.release = () => { window.free = true; held.splice(0).forEach((f) => ask(f)); }; }` });
+    must(await playing(t), 'it never started');
+    await until(t, 'seen.off > 0');
+    const took = await t.run('seen.off - seen.on');
+    must(took > 4800 && took < 5600, `ended after ${took} ms`);
+    console.log(`      ended after ${took.toFixed(0)} ms with no frames`);
+    await t.run('release()');
+    await usable(t);
+    return t;
+  });
+  await check('a big sharp screen is drawn softer while it plays and full size after, by itself and after a skip', async () => {
+    const wide = "document.querySelector('canvas').width";
+    const t = await visit('/', { size: { ...DESK, scale: 2 } });
+    must(await playing(t), 'it never started');
+    const during = await t.run(wide);
+    must(during < 2000, `${during} pixels wide while it plays`);
+    await until(t, 'seen.off > 0');
+    must((await t.run(wide)) === 2880, 'not full size at the end');
+    const u = await visit('/', { size: { ...DESK, scale: 2 } });
+    await key(u, 'Space', ' ');
+    const after = await u.run(wide);
+    await u.close();
+    must(after === 2880, 'not full size after a skip');
+    console.log(`      ${during} pixels wide while it plays, 2880 after`);
+    return t;
+  });
+  await check('a failure partway through hands over the page', async () => {
+    const t = await visit('/', { size: { ...DESK, scale: 2 }, before: "const add = DOMTokenList.prototype.add; DOMTokenList.prototype.add = function (...a) { if (a.includes('slowing')) { window.broke = true; throw new Error('broken halfway'); } return add.apply(this, a); };" });
+    must(await playing(t), 'it never started');
+    await until(t, 'seen.off > 0');
+    must(await t.run('window.broke'), 'it did not break');
+    await usable(t);
+    return t;
+  });
+  await check('the first tab key brings the panel up and lands in it', async () => {
+    const t = await visit();
+    must(await playing(t), 'it never started');
+    await t.send('Input.dispatchKeyEvent', { type: 'keyDown', code: 'Tab', key: 'Tab', windowsVirtualKeyCode: 9 });
+    await t.send('Input.dispatchKeyEvent', { type: 'keyUp', code: 'Tab', key: 'Tab', windowsVirtualKeyCode: 9 });
+    must(!(await playing(t)), 'still playing');
+    must(await t.run("!!document.activeElement.closest('.panel')"), 'focus did not land in the panel');
+    await until(t, "getComputedStyle(document.querySelector('.panel')).opacity === '1'", 1000);
+    return t;
+  });
+  await check('a screen reader finds every control while it plays, and can use them', async () => {
+    const t = await visit();
+    const names = (await t.send('Accessibility.getFullAXTree')).result.nodes.filter((n) => !n.ignored).map((n) => `${n.role?.value} ${n.name?.value}`);
+    must(await playing(t), 'it was over before the look');
+    for (const want of ['heading Gravity Sandbox', 'link code', 'tab Solar system', 'tab Disk galaxy', 'button pause', 'slider simulation speed']) must(names.includes(want), `not there: ${want}`);
+    must(names.some((n) => n.includes('long tails of stars')), 'the line about the scene is not there');
+    // a screen reader presses without a pointer or a key, and moves focus the same way
+    await t.run("document.querySelector('.buttons button').click()");
+    await until(t, "document.querySelector('.buttons button').innerText.trim() === 'play'", 2000);
+    await t.run("document.querySelector('.buttons button').focus()");
+    must(!(await playing(t)), 'focus in the panel should end it');
+    await until(t, "getComputedStyle(document.querySelector('.panel')).opacity === '1'", 1000);
+    return t;
+  });
   await check('the sim runs the exact same bodies with and without it, 5 seconds frame by frame', async () => {
     // both sides get the same clock, moved by hand, so they draw at the same steps and every array has to match
     const clock = `(() => { let now = 1000, queue = []; performance.now = () => now; window.requestAnimationFrame = (f) => queue.push(f);
@@ -222,28 +308,29 @@ async function times() {
   const sorted = (xs) => [...xs].sort((a, b) => a - b);
   const mid = (xs) => sorted(xs)[xs.length >> 1];
   console.log(`${chrome.version}, load average ${loadavg()[0].toFixed(1)}`);
-  for (const [name, size] of [['desktop', DESK], ['phone', PHONE]]) {
+  const line = (xs, d = 0) => `${mid(xs).toFixed(d)} (${sorted(xs)[0].toFixed(d)} to ${sorted(xs).at(-1).toFixed(d)})`;
+  for (const [name, size] of [['desktop', DESK], ['phone', PHONE], ['desktop, pixel ratio 2', { ...DESK, scale: 2 }], ['phone, pixel ratio 2', { ...PHONE, scale: 2 }]]) {
     const got = { with: [], without: [] };
-    const fps = [], worst = [], lasted = [];
-    for (let r = 0; r < 7; r++) {
+    const fps = { with: [], without: [] }, worst = { with: [], without: [] }, lasted = [];
+    for (let r = 0; r < 5; r++) {
       for (const side of r % 2 ? ['without', 'with'] : ['with', 'without']) {
         const t = await visit(side === 'with' ? '/' : '/?plain', { size });
         got[side].push(await t.run('Math.max(seen.ready, seen.frames[0])'));
-        if (side === 'with') {
-          await until(t, 'seen.off > 0');
-          const f = await t.run('seen.frames.filter((x) => x >= seen.on && x <= seen.off + 1)');
-          // leaves out the first few, which wait for the shaders
-          const gaps = f.slice(4).map((x, i) => x - f[i + 3]);
-          fps.push(1000 / (gaps.reduce((a, b) => a + b, 0) / gaps.length));
-          worst.push(Math.max(...gaps));
-          lasted.push(await t.run('seen.off - seen.on'));
-        }
+        // the page without it is read over the same first three seconds
+        if (side === 'with') await until(t, 'seen.off > 0');
+        else await sleep(3000);
+        const f = await t.run(side === 'with' ? 'seen.frames.filter((x) => x >= seen.on && x <= seen.off + 1)' : 'seen.frames.filter((x) => x <= seen.frames[0] + 2900)');
+        // leaves out the first few, which wait for the shaders
+        const gaps = f.slice(4).map((x, i) => x - f[i + 3]);
+        fps[side].push(1000 / (gaps.reduce((a, b) => a + b, 0) / gaps.length));
+        worst[side].push(Math.max(...gaps));
+        if (side === 'with') lasted.push(await t.run('seen.off - seen.on'));
         await t.close();
       }
     }
-    const line = (xs, d = 0) => `${mid(xs).toFixed(d)} (${sorted(xs)[0].toFixed(d)} to ${sorted(xs).at(-1).toFixed(d)})`;
     console.log(`${name}: usable after ${line(got.with)} ms with it, ${line(got.without)} ms without`);
-    console.log(`${name}: ${line(fps, 1)} fps while it plays, longest frame ${line(worst)} ms, on screen for ${line(lasted)} ms`);
+    console.log(`${name}: ${line(fps.with, 1)} fps while it plays, longest frame ${line(worst.with)} ms, on screen for ${line(lasted)} ms`);
+    console.log(`${name}: ${line(fps.without, 1)} fps in the same seconds without it, longest frame ${line(worst.without)} ms`);
   }
   console.log(`load average ${loadavg()[0].toFixed(1)} at the end`);
 }

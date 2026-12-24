@@ -161,6 +161,8 @@ const material = new THREE.ShaderMaterial({
     shine: { value: 1 },
     // the entrance: how far along it is, 1 when there is none. where the camera starts, and how far out the stars hang around it
     gather: { value: 1 },
+    // how sharp the picture is right now next to normal, the entrance draws big screens a little softer
+    sharp: { value: 1 },
     eye: { value: new THREE.Vector3() },
     reach: { value: 1 },
     // the camera a moment ago and the picture's size in pixels, for drawing falling stars as streaks
@@ -190,6 +192,7 @@ const material = new THREE.ShaderMaterial({
     uniform vec3 sunAt;
     uniform float shine;
     uniform float gather;
+    uniform float sharp;
     uniform vec3 eye;
     uniform float reach;
     uniform mat4 was;
@@ -267,7 +270,7 @@ const material = new THREE.ShaderMaterial({
       else across *= extra ? 0.5 : 0.75 + 0.6 * pow(pick.z, 5.0);
       // stars drifting right past the camera in the entrance stay points of light instead of big blobs
       if (gather < 1.0) across = m > 0.02 * total ? across * landed : min(across, mix((extra ? 0.8 : 1.9) * size, across, landed));
-      gl_PointSize = max(extra ? 2.0 : 3.0, across);
+      gl_PointSize = max((extra ? 2.0 : 3.0) * sharp, across);
       // a star too small to draw gets dimmer instead, so zooming out doesn't pile light up into a white blob
       bright *= few > 0.5 ? 1.0 : min(1.0, across * across / (gl_PointSize * gl_PointSize) + 0.15) * (heavy > 0.3 ? 1.0 : shine);
       // hanging stars are brighter than landed ones, so the dark is full of lights before anything moves
@@ -275,7 +278,7 @@ const material = new THREE.ShaderMaterial({
       else if (gather < 1.0) bright = mix(max(bright, extra ? 0.22 : 0.7), bright, landed);
       // stretched along the way it just moved on screen, so a fast star is a streak
       run = vec4(1.0, 0.0, 0.0, gl_PointSize);
-      if (gather < 1.0) {
+      if (gather < 1.0 && m <= 0.02 * total) {
         vec4 old = was * vec4(before, 1.0);
         vec2 moved = old.w > 0.05 && gl_Position.w > 0.05 ? (gl_Position.xy / gl_Position.w - old.xy / old.w) * 0.5 * screen : vec2(0.0);
         float far = length(moved);
@@ -406,6 +409,7 @@ const puffs = new THREE.Points(
       uniform float most;
       uniform float speedColors;
       uniform float gather;
+      uniform float sharp;
       varying vec3 tint;
       varying float soft;
       void main() {
@@ -416,7 +420,7 @@ const puffs = new THREE.Points(
         bool middle = m > 0.02 * total;
         if (m >= hideMass) gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
         // as wide on screen as a cloud of that size would be at that distance
-        gl_PointSize = min(puff * (middle ? 2.2 : 0.7 + 0.8 * pick) * height * projectionMatrix[1][1] / -mv.z, most);
+        gl_PointSize = min(puff * (middle ? 2.2 : 0.7 + 0.8 * pick) * height * projectionMatrix[1][1] / -mv.z, most * sharp);
         float speed = max(length(vec3(vx, vy, vz)), 1e-6);
         float fast = clamp(0.5 + 0.5 * log2(speed / typicalSpeed), 0.0, 1.0);
         // slow gas dusty rose, fast gas blue. about one in fifteen is a small pink cloud where new stars light up the gas
@@ -652,6 +656,19 @@ function resetBaseline() {
 
 // the way in, only there while it plays
 let entrance: Entrance | null = null;
+// the most pixels a frame of the entrance may have. falling streaks cost a lot on a big sharp screen, and nobody can tell
+// how sharp a moving star is
+const ENTRANCE_PIXELS = 1.8e6;
+
+// draws everything at the given pixel ratio, with stars and dots keeping their size on screen
+function drawAt(ratio: number) {
+  renderer.setPixelRatio(ratio);
+  composer.setPixelRatio(ratio);
+  const sharp = ratio / pixelRatio();
+  material.uniforms.size.value = preset.dot * ratio;
+  material.uniforms.sharp.value = sharp;
+  ((sky.children[1] as THREE.Points).material as THREE.ShaderMaterial).uniforms.sharp.value = sharp;
+}
 // where the camera stands when a scene opens
 const startView = new THREE.Vector3();
 // true while the finger or button that skipped it is still down
@@ -681,8 +698,11 @@ function load(which: number, n: number) {
 
 // the plain starting picture, for when the entrance broke halfway
 function dropEntrance() {
+  // its own clean-up first, so no listener or timer of it stays behind
+  entrance?.finish();
   entrance = null;
   material.uniforms.gather.value = 1;
+  drawAt(pixelRatio());
   document.body.classList.remove('entering', 'slowing');
   camera.position.copy(startView);
 }
@@ -715,7 +735,9 @@ try {
   entrance = startEntrance(camera, material.uniforms as unknown as Parameters<typeof startEntrance>[1], (e) => {
     // a tap on the scene that only skipped the entrance doesn't drop a body, since the scene moved under it
     skipTap = e.target === renderer.domElement;
-  });
+  }, () => drawAt(pixelRatio()));
+  // softer only while it plays, and never under one pixel per pixel. phones are small enough to stay as they are
+  if (entrance) drawAt(Math.min(pixelRatio(), Math.max(1, Math.sqrt(ENTRANCE_PIXELS / (window.innerWidth * window.innerHeight)))));
 } catch (err) {
   console.warn('the entrance could not play', err);
   dropEntrance();
@@ -728,11 +750,9 @@ createRoot(document.getElementById('panel')!).render(createElement(Panel, { acti
 window.addEventListener('resize', () => {
   camera.aspect = window.innerWidth / window.innerHeight;
   camera.updateProjectionMatrix();
-  renderer.setPixelRatio(pixelRatio());
   renderer.setSize(window.innerWidth, window.innerHeight);
-  composer.setPixelRatio(pixelRatio());
   composer.setSize(window.innerWidth, window.innerHeight);
-  material.uniforms.size.value = preset.dot * pixelRatio();
+  drawAt(pixelRatio());
 });
 
 // a click or tap that did not turn into a drag drops a body where the pointer meets the flat z = 0 plane

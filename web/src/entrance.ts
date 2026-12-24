@@ -32,9 +32,10 @@ function wanted() {
 // for the camera: already moving at the start, then a long slow stop
 const ease = (t: number) => 0.12 * t * (2 - t) + 0.88 * t * t * t * (t * (6 * t - 15) + 10);
 
-// sets it up with the camera already standing at the normal starting view. onTap hears about the press that skipped it, if one did.
+// sets it up with the camera already standing at the normal starting view. onTap hears about the press that skipped it, if one did,
+// and sharpen puts the picture back to its full sharpness.
 // null when there's nothing to play
-export function startEntrance(camera: THREE.PerspectiveCamera, uniforms: { gather: THREE.IUniform<number>; eye: THREE.IUniform<THREE.Vector3>; reach: THREE.IUniform<number>; was: THREE.IUniform<THREE.Matrix4> }, onTap: (e: Event) => void): Entrance | null {
+export function startEntrance(camera: THREE.PerspectiveCamera, uniforms: { gather: THREE.IUniform<number>; eye: THREE.IUniform<THREE.Vector3>; reach: THREE.IUniform<number>; was: THREE.IUniform<THREE.Matrix4> }, onTap: (e: Event) => void, sharpen: () => void): Entrance | null {
   if (!wanted()) return null;
 
   // where the camera ends up, and where it starts: close in among the lights, lower and off to one side
@@ -57,8 +58,16 @@ export function startEntrance(camera: THREE.PerspectiveCamera, uniforms: { gathe
   // set by a skip: when it happened and how far along the stars were
   let skippedAt = 0;
   let skippedFrom = 0;
-  const EVENTS = ['pointerdown', 'wheel', 'keydown'];
+  const EVENTS = ['pointerdown', 'wheel', 'keydown', 'focusin'];
   let limit = 0;
+
+  // back to full sharpness, while the last stars are still moving so nobody sees it happen
+  let sharp = false;
+  const fullSharp = () => {
+    if (sharp) return;
+    sharp = true;
+    sharpen();
+  };
 
   // hands the page over: camera at the normal view, line of text back, nothing left listening
   // only ever once: after a skip the camera belongs to the visitor, so the stars landing must not move it back
@@ -68,6 +77,7 @@ export function startEntrance(camera: THREE.PerspectiveCamera, uniforms: { gathe
     gone = true;
     camera.position.copy(end);
     document.body.classList.remove('entering', 'slowing');
+    fullSharp();
     for (const e of EVENTS) window.removeEventListener(e, skip, true);
     clearTimeout(limit);
   };
@@ -78,8 +88,9 @@ export function startEntrance(camera: THREE.PerspectiveCamera, uniforms: { gathe
     uniforms.gather.value = 1;
   };
 
-  // any press, scroll or key ends it. the camera is back in place before the event reaches the page, so a drag, a zoom or
-  // a button works on the real thing. the stars take a blink to land
+  // any press, scroll or key ends it, and so does focus landing on a control, which is how a screen reader moves in.
+  // the camera is back in place before the event reaches the page, so a drag, a zoom or a button works on the real thing.
+  // the stars take a blink to land
   const skip = (e: Event) => {
     if (over || skippedAt) return;
     skippedAt = performance.now();
@@ -129,6 +140,7 @@ export function startEntrance(camera: THREE.PerspectiveCamera, uniforms: { gathe
         place(ease(t));
         // the panel fades in while the camera slows down
         if (t > 0.66) document.body.classList.add('slowing');
+        if (t > 0.8) fullSharp();
       }
       return !over;
     },

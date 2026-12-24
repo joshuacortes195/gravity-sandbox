@@ -106,13 +106,16 @@ export function buildSky(renderer: THREE.WebGLRenderer, pixelRatio: number) {
   const stars = new THREE.Points(
     geometry,
     new THREE.ShaderMaterial({
+      // how sharp the picture is drawn right now next to when the sky was built, so its stars keep their size on screen
+      uniforms: { sharp: { value: 1 } },
       vertexShader: /* glsl */ `
+        uniform float sharp;
         attribute float size;
         attribute vec3 color;
         varying vec3 tint;
         void main() {
           tint = color;
-          gl_PointSize = size;
+          gl_PointSize = size * sharp;
           gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
         }
       `,
