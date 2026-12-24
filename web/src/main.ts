@@ -13,6 +13,7 @@ import { Panel, type Actions } from './Panel';
 import { PRESETS, START_EFFECTS, START_PRESET, START_THETA, TOUCH, defaultN } from './presets';
 import { setReadout } from './store';
 import { GasPass, NOISE, Orbits, buildSky } from './looks';
+import { startEntrance, type Entrance } from './entrance';
 import blackholeFrag from './blackhole.frag?raw';
 // the interaction kit, press feel and sliders for the panel
 import { installInteractions } from './ui';
@@ -122,6 +123,8 @@ controls.maxDistance = 60;
 // each instance is a few points: the first is the body itself, the rest are faint made up stars around it that only fill
 // out the picture, the way one body in a galaxy sim stands for a whole crowd of stars
 const CROWD = 9;
+// how long a falling star's streak reaches back, as a share of the entrance
+const SHUTTER = '0.012';
 const geometry = new THREE.InstancedBufferGeometry();
 geometry.setAttribute('position', new THREE.BufferAttribute(new Float32Array(CROWD * 3), 3));
 // the gas puffs read the same arrays, one point per body
@@ -156,6 +159,13 @@ const material = new THREE.ShaderMaterial({
     seconds: { value: 0 },
     // dims every star, for scenes that pack a thousand of them into a small spot
     shine: { value: 1 },
+    // the entrance: how far along it is, 1 when there is none. where the camera starts, and how far out the stars hang around it
+    gather: { value: 1 },
+    eye: { value: new THREE.Vector3() },
+    reach: { value: 1 },
+    // the camera a moment ago and the picture's size in pixels, for drawing falling stars as streaks
+    was: { value: new THREE.Matrix4() },
+    screen: { value: new THREE.Vector2(1, 1) },
     color: { value: new THREE.Color(0.55, 0.7, 1.0) },
     slowColor: { value: new THREE.Color(1.0, 0.45, 0.2) },
     midColor: { value: new THREE.Color(1.0, 0.92, 0.82) },
@@ -179,6 +189,12 @@ const material = new THREE.ShaderMaterial({
     uniform float allSuns;
     uniform vec3 sunAt;
     uniform float shine;
+    uniform float gather;
+    uniform vec3 eye;
+    uniform float reach;
+    uniform mat4 was;
+    uniform vec2 screen;
+    varying vec4 run;
     uniform vec3 bodyColors[${COLORS}];
     varying float heavy;
     varying float fast;
@@ -192,6 +208,21 @@ const material = new THREE.ShaderMaterial({
       p += dot(p, p.yzx + 33.33);
       return fract((p.xxy + p.yzz) * p.zyx);
     }
+    // where a star is in the entrance at a given moment, on its way from its place in the dark to where the sim has it
+    vec3 fall(vec3 home, vec3 pick, float when, out float landed) {
+      float t = clamp((when - 0.04 - 0.28 * pick.x) / 0.66, 0.0, 1.0);
+      // slow to let go, fastest on the way in, then caught by its orbit
+      landed = 1.0 - pow(1.0 - pow(t, 2.5), 1.9);
+      float turn = 6.2831853 * pick.y, up = 2.0 * pick.z - 1.0;
+      vec3 way = vec3(sqrt(1.0 - up * up) * vec2(cos(turn), sin(turn)), up);
+      // all around, but more of them where the camera is looking
+      way = normalize(way + 0.75 * normalize(-eye));
+      vec3 off = eye + way * reach * (0.04 + 0.7 * pow(fract(pick.x * 71.0 + pick.z * 13.0), 1.5)) - home;
+      // the small part is there from the first frame, so nothing ever hangs still
+      float bend = 0.35 * when + 1.5 * landed;
+      off.xy = mat2(cos(bend), sin(bend), -sin(bend), cos(bend)) * off.xy;
+      return home + off * (1.0 - landed);
+    }
     void main() {
       vec3 pick = pick3(float(gl_InstanceID * ${CROWD} + gl_VertexID) + 1.0);
       bool extra = gl_VertexID > 0;
@@ -204,6 +235,17 @@ const material = new THREE.ShaderMaterial({
       vec3 at = vec3(px, py, pz);
       // the made up stars sit in a flattened cloud around their body, most of them close to it
       if (extra) at += (pick - 0.5) * vec3(2.0, 2.0, 0.7) * spread * (0.3 + 1.4 * fract(pick.x * 57.0));
+      // the entrance: every star starts somewhere around the camera, each lets go at its own moment and falls in along a
+      // curve, turning the way the galaxies turn. heavy centers stay put and light up first
+      float landed = 1.0;
+      vec3 before = at;
+      if (gather < 1.0) {
+        if (m > 0.02 * total) landed = smoothstep(0.05, 0.24, gather);
+        else {
+          before = fall(at, pick, gather - ${SHUTTER}, landed);
+          at = fall(at, pick, gather, landed);
+        }
+      }
       vec4 mv = modelViewMatrix * vec4(at, 1.0);
       gl_Position = projectionMatrix * mv;
       // every star gets its own steady brightness, most of them faint and a few bright, like a real crowd of stars
@@ -223,9 +265,30 @@ const material = new THREE.ShaderMaterial({
       float across = 1.7 * size * (1.0 + 8.0 * heavy) / -mv.z;
       if (few > 0.5) across *= sun > 0.5 ? (allSuns > 0.5 ? 2.2 : 1.7) : 2.6;
       else across *= extra ? 0.5 : 0.75 + 0.6 * pow(pick.z, 5.0);
+      // stars drifting right past the camera in the entrance stay points of light instead of big blobs
+      if (gather < 1.0) across = m > 0.02 * total ? across * landed : min(across, mix((extra ? 0.8 : 1.9) * size, across, landed));
       gl_PointSize = max(extra ? 2.0 : 3.0, across);
       // a star too small to draw gets dimmer instead, so zooming out doesn't pile light up into a white blob
       bright *= few > 0.5 ? 1.0 : min(1.0, across * across / (gl_PointSize * gl_PointSize) + 0.15) * (heavy > 0.3 ? 1.0 : shine);
+      // hanging stars are brighter than landed ones, so the dark is full of lights before anything moves
+      if (m > 0.02 * total) bright *= landed;
+      else if (gather < 1.0) bright = mix(max(bright, extra ? 0.22 : 0.7), bright, landed);
+      // stretched along the way it just moved on screen, so a fast star is a streak
+      run = vec4(1.0, 0.0, 0.0, gl_PointSize);
+      if (gather < 1.0) {
+        vec4 old = was * vec4(before, 1.0);
+        vec2 moved = old.w > 0.05 && gl_Position.w > 0.05 ? (gl_Position.xy / gl_Position.w - old.xy / old.w) * 0.5 * screen : vec2(0.0);
+        float far = length(moved);
+        if (far > 1.0) {
+          run.xy = vec2(moved.x, -moved.y) / far;
+          run.z = min(far, (extra ? 0.03 : 0.07) * screen.y);
+          // the sprite covers head to tail, with the star itself at the front
+          gl_Position.xy -= moved / far * run.z / screen * gl_Position.w;
+          gl_PointSize += run.z;
+          // the same light spread over more of the screen, so fast stars don't turn into a wall of white
+          bright *= pow(run.w / (run.w + run.z), 0.75);
+        }
+      }
     }
   `,
   fragmentShader: /* glsl */ `
@@ -244,6 +307,7 @@ const material = new THREE.ShaderMaterial({
     varying float sun;
     varying vec3 own;
     varying vec3 toSun;
+    varying vec4 run;
     ${NOISE}
     // a sun: a bright ball with a slowly boiling surface, darker toward its edge, and light streaming off it
     vec4 drawSun(vec2 p) {
@@ -277,6 +341,14 @@ const material = new THREE.ShaderMaterial({
     void main() {
       vec2 p = vec2(2.0, -2.0) * (gl_PointCoord - 0.5);
       float d = length(p);
+      float fade = 1.0;
+      if (run.z > 0.0) {
+        // a streak: how far this spot is from the line between the tail and the star, fading toward the tail
+        vec2 q = (gl_PointCoord - 0.5) * (run.z + run.w);
+        float along = clamp(dot(q, run.xy) / run.z + 0.5, 0.0, 1.0);
+        d = 2.0 * length(q - run.xy * (along - 0.5) * run.z) / run.w;
+        fade = along * along;
+      }
       if (d >= 1.0) discard;
       gl_FragDepth = gl_FragCoord.z;
       if (few > 0.5) {
@@ -285,7 +357,7 @@ const material = new THREE.ShaderMaterial({
         if (gl_FragColor.a < 0.5) gl_FragDepth = 1.0;
       } else {
         // a star of light: a tight bright core with a faint halo around it, fading smoothly to nothing at the edge of the dot
-        float a = bright * (exp(-d * d * 9.0) + 0.22 * exp(-d * d * 2.2)) * (1.0 - d * d);
+        float a = fade * bright * (exp(-d * d * 9.0) + 0.22 * exp(-d * d * 2.2)) * (1.0 - d * d);
         // slow stars orange, typical ones white, fast ones blue
         vec3 bySpeed = fast < 0.5 ? mix(slowColor, midColor, fast * 2.0) : mix(midColor, fastColor, fast * 2.0 - 1.0);
         vec3 star = mix(color, bySpeed, speedColors);
@@ -333,7 +405,9 @@ const puffs = new THREE.Points(
       uniform float height;
       uniform float most;
       uniform float speedColors;
+      uniform float gather;
       varying vec3 tint;
+      varying float soft;
       void main() {
         vec4 mv = modelViewMatrix * vec4(px, py, pz, 1.0);
         gl_Position = projectionMatrix * mv;
@@ -352,14 +426,19 @@ const puffs = new THREE.Points(
           tint = vec3(1.0, 0.22, 0.42) * dim * 5.0;
           gl_PointSize *= 0.3;
         }
+        // in the entrance the gas only shows up as the stars land
+        // and the glow round a center starts as a soft haze, since on its own the normal one looks like a flat disc
+        soft = middle ? 1.0 - smoothstep(0.6, 1.0, gather) : 0.0;
+        tint *= middle ? smoothstep(0.05, 0.4, gather) : smoothstep(0.5, 1.0, gather);
       }
     `,
     fragmentShader: /* glsl */ `
       varying vec3 tint;
+      varying float soft;
       void main() {
         float d = 2.0 * length(gl_PointCoord - 0.5);
         if (d >= 1.0) discard;
-        gl_FragColor = vec4(tint * exp(-4.0 * d * d) * (1.0 - d * d), 1.0);
+        gl_FragColor = vec4(tint * mix(exp(-4.0 * d * d), exp(-5.5 * d) * (1.0 - d), soft) * (1.0 - d * d), 1.0);
       }
     `,
     blending: THREE.AdditiveBlending,
@@ -571,8 +650,18 @@ function resetBaseline() {
   startEnergy(performance.now());
 }
 
+// the way in, only there while it plays
+let entrance: Entrance | null = null;
+// where the camera stands when a scene opens
+const startView = new THREE.Vector3();
+// true while the finger or button that skipped it is still down
+let skipTap = false;
+
 // builds a preset at the given body count, points the camera at it and restarts the readouts
 function load(which: number, n: number) {
+  // picking a scene in the middle of the entrance ends it
+  entrance?.finish();
+  entrance = null;
   preset = PRESETS[which];
   sim._load_scene(which, n, 1, preset.eps, theta);
   attachViews(true);
@@ -583,10 +672,19 @@ function load(which: number, n: number) {
   // tipped up from the orbit plane by the scene's tilt, about 37 degrees unless the scene says otherwise
   const tilt = THREE.MathUtils.degToRad(preset.tilt ?? 36.87);
   camera.position.set(0, -Math.cos(tilt) * back, Math.sin(tilt) * back);
+  startView.copy(camera.position);
   controls.target.set(0, 0, 0);
   simTime = 0;
   trailsFresh = true;
   resetBaseline();
+}
+
+// the plain starting picture, for when the entrance broke halfway
+function dropEntrance() {
+  entrance = null;
+  material.uniforms.gather.value = 1;
+  document.body.classList.remove('entering', 'slowing');
+  camera.position.copy(startView);
 }
 
 // what the panel is allowed to change
@@ -612,6 +710,16 @@ const actions: Actions = {
   },
 };
 load(START_PRESET, defaultN(START_PRESET));
+// plays the way in over the scene that just loaded. if anything about it breaks the page carries on without it
+try {
+  entrance = startEntrance(camera, material.uniforms as unknown as Parameters<typeof startEntrance>[1], (e) => {
+    // a tap on the scene that only skipped the entrance doesn't drop a body, since the scene moved under it
+    skipTap = e.target === renderer.domElement;
+  });
+} catch (err) {
+  console.warn('the entrance could not play', err);
+  dropEntrance();
+}
 // turns on the press pulse and the other kit touches before the panel shows up
 installInteractions();
 createRoot(document.getElementById('panel')!).render(createElement(Panel, { actions }));
@@ -650,10 +758,12 @@ renderer.domElement.addEventListener('pointercancel', (e) => {
 renderer.domElement.addEventListener('pointerup', (e) => {
   pointersDown.delete(e.pointerId);
   const wasPinch = pinched;
+  const wasSkip = skipTap;
+  skipTap = false;
   if (pointersDown.size === 0) pinched = false;
 
   // only a plain left click or a one finger tap, the other buttons pan the camera
-  if (wasPinch || e.button !== 0 || !e.isPrimary) return;
+  if (wasPinch || wasSkip || e.button !== 0 || !e.isPrimary) return;
   if (Math.hypot(e.clientX - downX, e.clientY - downY) > 5) return;
 
   // turns the screen point into a ray and finds where it crosses the plane
@@ -735,10 +845,20 @@ function frame(now: number) {
   trails.damp = trailsFresh ? 0 : Math.pow(TRAIL_KEEP_PER_60TH, Math.min(elapsed, 0.25) * 60);
   if (trails.enabled) trailsFresh = false;
 
+  // the way in moves the camera until it lands or gets skipped
+  if (entrance) {
+    try {
+      if (!entrance.step(now)) entrance = null;
+    } catch (err) {
+      console.warn('the entrance broke, showing the page', err);
+      dropEntrance();
+    }
+  }
   controls.update();
   // the background stars ride along with the camera so they always look infinitely far away
   sky.position.copy(camera.position);
   material.uniforms.seconds.value = now / 1000;
+  renderer.getDrawingBufferSize(material.uniforms.screen.value);
   puffs.material.uniforms.height.value = renderer.domElement.height / 4;
   // the small scenes: where the sun is, for the light on the planets, and the trails
   if (material.uniforms.few.value) {

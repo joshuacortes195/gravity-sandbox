@@ -74,6 +74,7 @@ For the physics alone, open `/bench.html` and press Compare threads. The how, th
 
 - Simulates thousands of stars, planets and black holes pulling on each other
 - Comes with five scenes: a mini solar system, the figure-eight three-body orbit, a galaxy collision, a black hole tearing apart a star cluster, and a single disk galaxy
+- Opens inside the scene: on the first visit its stars hang in the dark around you, then fall into the two galaxies while the camera pulls back, in under 3 seconds. Only the drawing is staged, the sim runs underneath from its real start. Any key, press or scroll skips it, a refresh doesn't repeat it, and it stays off with reduced motion or on a link with a `?` or `#` in it
 - Tells you what to look for in each scene, one line along the bottom
 - Has a control panel for pause, speed, tree accuracy (theta) and the number of stars. Space pauses, and the panel folds away
 - Picks the fastest build the browser allows (threads, then SIMD, then plain) and only downloads that one
@@ -133,13 +134,21 @@ npm install
 npm run dev
 ```
 
+To check the opening in real Chrome (once per session, every way to skip it, reduced motion, and that the bodies are the same with and without it):
+
+```bash
+cd web && npm run build && npx vite preview --port 4173 &
+node tools/entrance_check.mjs http://localhost:4173          # pass or fail
+node tools/entrance_check.mjs http://localhost:4173 timing   # load time and frame rate
+```
+
 ## Layout
 
 | Folder | What is in it |
 | --- | --- |
 | `core/` | The C++ physics core |
 | `tests/` | Native tests, written with doctest |
-| `tools/` | `run_scene`, a small CLI that runs the two-body orbit and prints energy drift, `benchmark`, which times brute force against Barnes-Hut, `disk_check` for disk stability `preset_check` for each browser scene's energy drift, and `thread_check.mjs`, which times the live page on one thread and on every core |
+| `tools/` | `run_scene`, a small CLI that runs the two-body orbit and prints energy drift, `benchmark`, which times brute force against Barnes-Hut, `disk_check` for disk stability `preset_check` for each browser scene's energy drift, `thread_check.mjs`, which times the live page on one thread and on every core, and `entrance_check.mjs`, which checks the opening |
 | `wasm/` | The functions the web page calls into the C++ core |
 | `web/` | The Vite + TypeScript app that draws the sim with three.js |
 | `third_party/` | The doctest header |

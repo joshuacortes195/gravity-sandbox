@@ -67,7 +67,14 @@
         box-sizing: border-box; width: max-content; max-width: calc(100vw - 280px); margin: 0; padding: 8px 12px; border-radius: 8px;
         background: rgba(10, 14, 22, 0.8); font: 13px/1.5 ui-monospace, Menlo, monospace; color: #cde;
         text-align: center; text-wrap: balance; pointer-events: none;
+        transition: opacity 0.5s;
       }
+      /* the line waits until the entrance is over, so it never talks over it */
+      .entering .look { opacity: 0; }
+      /* the panel stays out of sight until the camera slows, any key or press ends the entrance and brings it right up.
+         presses go past it while it can't be seen, and a screen reader that steps into it makes it show */
+      .panel { transition: opacity 0.5s; }
+      .entering:not(.slowing) .panel:not(:focus-within) { opacity: 0; pointer-events: none; }
       /* on narrow screens it uses the full width, and steps aside while the panel is open so it never covers a control */
       @media (max-width: 640px) {
         .look { left: 50%; max-width: calc(100vw - 32px); }
